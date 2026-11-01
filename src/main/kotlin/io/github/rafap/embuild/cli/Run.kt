@@ -6,24 +6,60 @@ import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
-import com.github.ajalt.mordant.rendering.TextColors
 import io.github.rafap.embuild.cli.ui.EmptyState
+import io.github.rafap.embuild.cli.ui.GoBackException
+import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
+import io.github.rafap.embuild.cli.ui.Messages
 import io.github.rafap.embuild.cli.ui.OptionPane.Companion.choose
 import io.github.rafap.embuild.core.Embuild
 import io.github.rafap.embuild.module.Application
 import io.github.rafap.embuild.module.BuildModule
 import io.github.rafap.embuild.module.TargetRules
 import io.github.rafap.embuild.module.metadata.variables.Variables
+import java.io.IOException
 import java.nio.file.Path
 
+/**
+ * Runs a target of the project root or of a single module.
+ *
+ * Which Makefile is used:
+ * - `--root`, `--app`, or a target without `--module` → the project-root Makefile.
+ * - `--module`, or no arguments in a project without applications → a module Makefile.
+ * - No arguments in a project with applications → the project-root Makefile, asking what to run.
+ *
+ * Running a root target asks for the target, profile and application (when the target may
+ * need one). Each question is skipped when a command-line option or the selected profile
+ * already provides the answer. The profile menu also offers to keep the currently selected
+ * profile. Build and deployment behavior, including debug settings, is controlled by the
+ * selected profile rather than separate command-line switches.
+ *
+ * Interactive questions are asked as a small wizard: Esc / Backspace goes back to the
+ * previous question, and Esc on the first question cancels. Nothing is applied to the
+ * project until every question has been answered.
+ */
 class Run : FCliktCommand() {
 
-    override fun help(context: Context): String =
-        "Run a target of a module or the project root in the current **Embuild** project."
+    override fun help(context: Context): String = """
+    Run a target of a module or the project root in the current **Embuild** project.
+
+    Select targets interactively or specify one directly. Root targets can use a build profile and application, while module targets execute using the selected profile and project variables.
+
+    When running interactively, you can keep the currently selected profile or choose another. Build and deployment configurations, including debug settings, are controlled by profiles.
+
+    **Examples:**
+    
+      - `embuild run`: Start the interactive target selection.
+      - `embuild run deploy`: Run the project-root deploy target.
+      - `embuild run --root build`: Run the project-root build target.
+      - `embuild run --module drivers`: Select and run a target from the drivers module.
+      - `embuild run deploy --profile lab5-debug`: Deploy using the lab5-debug profile.
+      - `embuild run --app lab5`: Deploy the lab5 application.
+      - `embuild run deploy -D OPENOCD_GDB=`: Override a project variable for this execution.
+    """.trimIndent()
 
     private val moduleName by option(
         "--module", "-m",
-        help = "Select the module."
+        help = "Select the module.",
     )
 
     private val root by option(
@@ -31,131 +67,264 @@ class Run : FCliktCommand() {
         help = "Run a target from the project-root Makefile.",
     ).flag()
 
-    private val debug by option(
-        "--debug", "-d",
-        help = "Run the selected application in debug deployment mode.",
-    ).flag()
-
     private val applicationName by option(
         "--app", "-a",
         help = "Select an application for this invocation.",
-    )
-
-    private val targetOption by option(
-        "--target", "-t",
-        help = "Target to run.",
     )
 
     private val targetName by argument(
         name = "target",
         help = "Target to run.",
     ).optional()
+
     private val definitions by option(
         "-D", "--define",
         help = "Temporarily override a project variable (NAME=value).",
     ).multiple()
 
+    private val profileName by option(
+        "--profile", "-p",
+        help = "Select a build profile for this invocation (skips the interactive profile prompt).",
+    )
+
+    private val feedback by lazy { Messages(terminal) }
+
+    /** `-D NAME=value` pairs, parsed (and validated) once. */
+    private val parsedDefinitions: List<Pair<String, String>> by lazy {
+        definitions.map { definition ->
+            val name = definition.substringBefore('=')
+            if ('=' !in definition || name.isBlank()) {
+                error("Definitions must use NAME=value syntax, but got `$definition`.")
+            }
+            name to definition.substringAfter('=')
+        }
+    }
+
+    /** The target given on the command line, or the default deployment target for `--app`. */
+    private val requestedTarget: String?
+        get() = targetName ?: if (applicationName != null) "deploy" else null
+
+    // ---------------------------------------------------------------------------------------
+    // Entry point
+    // ---------------------------------------------------------------------------------------
+
     override fun run() {
+        validateOptions()
+
         val embuild = loadEmbuild()
-        applyDefinitions(embuild, definitions)
-        val modules = embuild.modules
+        applyProfile(embuild)
+        applyDefinitions(embuild)
 
-        if (targetName != null && targetOption != null) {
-            error("Specify the target either as an argument or with --target, not both.")
+        if (shouldRunRoot(embuild)) runRootFlow(embuild) else runModuleFlow(embuild)
+    }
+
+    private fun validateOptions() {
+        if (root && moduleName != null) error("Specify either --root or --module, not both.")
+        if (applicationName != null && moduleName != null) {
+            error("--app only applies to the project root and cannot be combined with --module.")
         }
-
-        if (root && moduleName != null) {
-            error("Specify either --root or --module, not both.")
+        if (applicationName != null && parsedDefinitions.any { it.first == "APP" }) {
+            error("--app conflicts with -D APP=...; use only one of them.")
         }
+    }
 
-        if (root) {
-            val requestedRootTarget =
-                targetOption ?: targetName ?: if (debug || applicationName != null) "deploy" else null
-            runRootTarget(embuild, requestedRootTarget)
-            return
+    private fun shouldRunRoot(embuild: Embuild): Boolean =
+        root || applicationName != null ||
+                (moduleName == null && (requestedTarget != null || embuild.applications.isNotEmpty()))
+
+    private fun applyProfile(embuild: Embuild) {
+        val name = profileName ?: return
+        if (name !in embuild.profiles) {
+            error("Profile `$name` not found. Available profiles: ${embuild.profiles.keys.joinToString(", ")}.")
         }
+        embuild.setProfile(name)
+    }
 
-        val selectedApplication = selectApplication(embuild)
-        selectedApplication?.let { embuild.setVariable("APP", it.path) }
-        val interactiveApplication = selectedApplication != null && applicationName == null
+    private fun applyDefinitions(embuild: Embuild) {
+        parsedDefinitions.forEach { (name, value) -> embuild.setVariable(name, value) }
+    }
 
-        val requestedTarget = targetOption ?: targetName ?: if (debug || applicationName != null) "deploy" else null
-        val runRoot = selectedApplication != null || (moduleName == null && requestedTarget != null)
-        if (runRoot) {
-            runRootTarget(embuild, requestedTarget, selectedApplication)
-            return
-        }
-        if (modules.isEmpty()) {
+    // ---------------------------------------------------------------------------------------
+    // Root flow
+    // ---------------------------------------------------------------------------------------
+
+    private fun runRootFlow(embuild: Embuild) {
+        val graph = embuild.rootGraph()
+        val availableTargets = buildSet {
+            addAll(TargetRules.builtInNames)
+            addAll(graph.names)
+            if (embuild.doxygen != null) add("docs")
+        }.sorted()
+        if (availableTargets.isEmpty()) {
             EmptyState.show(
                 terminal,
-                "No modules",
-                "This project does not contain any build modules.",
-                "embuild module",
-            )
-            return
-        }
-
-        val module = moduleName?.let { name ->
-            modules.find { it.name == name }
-                ?: error("Module `$name` not found in this project.")
-        } ?: terminal.choose(
-            title = "Select a module to run",
-            options = modules,
-        ) { it.name }
-
-        val knownModules = modules.map { it.name }.toSet()
-        val targets = module.getMetadata(knownModules, embuild.root).targets
-        if (targets.isEmpty() && targetOption == null && targetName == null) {
-            EmptyState.show(
-                terminal,
-                "No documented targets",
-                "Module `${module.name}` does not expose documented Make targets.",
+                "No root targets",
+                "The project-root Makefile does not expose any runnable targets.",
                 "embuild regen",
             )
             return
         }
 
-        val target = requestedTarget?.let { name ->
-            targets.find { it.name == name }
-                ?: error("Target `$name` not found in module `${module.name}`.")
-        } ?: terminal.choose(
-            title = TextColors.cyan(module.name),
-            options = targets,
-        ) { it.name }
+        val explicitApplication = applicationName?.let { findApplication(embuild, it) }
+        val applicationPinned = explicitApplication != null ||
+                parsedDefinitions.any { it.first == "APP" }
 
-        info("Running target '${target.name}' of module '${module.path}'...")
-
-        when (val exitCode = module.runTarget(target.name, embuild.profileDefinitions() + definitions, embuild.root)) {
-            0 -> ok("Target '${target.name}' of module '${module.path}' completed successfully.")
-            else -> error("Target '${target.name}' of module '${module.path}' failed with exit code $exitCode.")
+        val choices = RootChoices()
+        val completed = runWizard(
+            listOf(
+                { promptRootTarget(embuild, availableTargets, choices) },
+                { promptProfile(embuild, choices) },
+                { promptApplication(embuild, graph, choices, applicationPinned) },
+            )
+        )
+        if (!completed) {
+            info("Cancelled.")
+            return
         }
+
+        // Every question is answered: only now touch the project.
+        val target = checkNotNull(choices.target)
+        choices.profile?.let {
+            embuild.setProfile(it)
+            applyDefinitions(embuild) // explicit -D values always win over a profile
+        }
+        val application = explicitApplication ?: choices.application
+        application?.let { embuild.setVariable("APP", it.path) }
+        val applicationPath = application?.path ?: embuild.projectVariables.resolve("APP")?.singleOrNull()
+
+        val overridden = parsedDefinitions.mapTo(mutableSetOf()) { it.first }.toList()
+        val arguments = buildList {
+            addAll(embuild.rootDefinitions(graph, target, applicationPath).filter { it.substringBefore('=') !in overridden })
+            addAll(definitions)
+            add(target)
+        }
+
+        val effectiveProfile = choices.profile ?: profileName ?: embuild.selectedProfile
+        val details = listOfNotNull(
+            application?.let { "application ${it.name}" },
+            effectiveProfile?.let { "profile $it" },
+        )
+        val suffix = if (details.isEmpty()) "" else " (${details.joinToString(", ")})"
+        info("Running root target '$target'$suffix...")
+        report(runMake(embuild.root, arguments), "Root target '$target'")
     }
 
-    private fun Embuild.profileDefinitions(): List<String> =
-        selectedProfileVariables.map { (name, value) -> "$name=$value" }
+    private fun promptRootTarget(embuild: Embuild, available: List<String>, choices: RootChoices): Boolean {
+        val requested = requestedTarget
+        if (requested != null) {
+            if (requested !in available) {
+                error("Root target `$requested` was not found. Available targets: ${available.joinToString(", ")}.")
+            }
+            choices.target = requested
+            return false
+        }
 
-    private fun Embuild.rootDefinitions(target: String, applicationPath: String? = null): List<String> {
+        // Projects with applications are mostly used to deploy them, so start there.
+        val preferred = choices.target ?: "deploy".takeIf { embuild.applications.isNotEmpty() }
+        val initial = available.indexOf(preferred).coerceAtLeast(0)
+        choices.target = terminal.choose("Select a root target", available, initial)
+        return available.size > 1
+    }
+
+    /** Selects a profile, or keeps the profile already selected in the project. */
+    private fun promptProfile(embuild: Embuild, choices: RootChoices): Boolean {
+        choices.profile = null
+        if (profileName != null) return false // already applied
+
+        val profiles = embuild.selectableProfiles()
+        if (profiles.isEmpty()) return false
+        if (profiles.size == 1) {
+            if (embuild.selectedProfile == null) {
+                choices.profile = profiles.single()
+            }
+            return false
+        }
+
+        val currentProfile = embuild.selectedProfile
+        val options = buildList {
+            add(
+                ProfileChoice(
+                    name = null,
+                    label = currentProfile?.let { "Keep current profile ($it)" }
+                        ?: "Continue without a profile",
+                )
+            )
+            profiles.filter { it != currentProfile }.forEach { profile ->
+                add(ProfileChoice(name = profile, label = profile))
+            }
+        }
+
+        val selected = terminal.choose(
+            "Select a build profile",
+            options,
+            0,
+        ) { it.label }
+        choices.profile = selected.name
+        return true
+    }
+
+    /**
+     * Asks for the application when the target may need one and nothing has chosen it yet:
+     * not `--app`, not `-D APP=...`, and not the selected profile.
+     */
+    private fun promptApplication(
+        embuild: Embuild,
+        graph: RootGraph,
+        choices: RootChoices,
+        applicationPinned: Boolean,
+    ): Boolean {
+        val previous = choices.application
+        choices.application = null
+
+        val target = choices.target ?: return false
+        val effectiveProfile = choices.profile ?: profileName ?: embuild.selectedProfile
+        val profileProvidesApplication = effectiveProfile
+            ?.let { embuild.profileDefinesApp(it) } == true
+        if (applicationPinned || profileProvidesApplication || !graph.mayUseApplication(target)) return false
+
+        val applications = embuild.applications
+        if (applications.isEmpty()) return false // nothing to choose; the Makefile decides
+
+        val initial = applications.indexOfFirst { it.path == previous?.path }.coerceAtLeast(0)
+        choices.application = terminal.choose("Select an application for '$target'", applications, initial) { it.name }
+        return applications.size > 1
+    }
+
+    private fun findApplication(embuild: Embuild, name: String): Application =
+        embuild.applications.find { it.name == name }
+            ?: error(
+                if (embuild.applications.isEmpty()) {
+                    "Application `$name` not found: this project does not define any applications."
+                } else {
+                    "Application `$name` not found. Available applications: ${embuild.applications.joinToString(", ") { it.name }}."
+                }
+            )
+
+    private fun Embuild.profileDefinesApp(name: String): Boolean =
+        profiles[name]?.asMap()?.get("APP") != null
+
+    /** All project profiles are available, including debug variants. */
+    private fun Embuild.selectableProfiles(): List<String> =
+        profiles.keys.sorted()
+
+    private fun Embuild.rootGraph(): RootGraph =
+        RootGraph(
+            targets().mapValues { (_, target) ->
+                RootTargetInfo(
+                    dependencies = target.dependencies.map { it },
+                    commands = target.commands.map { it },
+                )
+            }
+        )
+
+    /** Variables the target's commands refer to, as `NAME=value` arguments for `make`. */
+    private fun Embuild.rootDefinitions(graph: RootGraph, target: String, applicationPath: String?): List<String> {
         val effectiveVariables = if (applicationPath == null) {
             projectVariables
         } else {
             projectVariables + Variables(initial = mapOf("APP" to listOf(applicationPath)))
         }
-        val rootTargets = targets()
-        val reachable = buildSet {
-            fun visit(name: String) {
-                if (!add(name)) return
-                rootTargets[name]?.dependencies
-                    ?.filter { ":" !in it }
-                    ?.forEach(::visit)
-            }
-            visit(target)
-        }
-        val references = rootTargets
-            .filterKeys { it in reachable }
-            .values
-            .flatMap { it.commands }
-            .flatMap { ROOT_VARIABLE.findAll(it).map { match -> match.groupValues[1] } }
-            .toMutableSet()
+        val references = graph.referencedVariables(target).toMutableSet()
         if (effectiveVariables.resolve("APP") != null) references += "APP"
 
         return effectiveVariables
@@ -166,158 +335,225 @@ class Run : FCliktCommand() {
             .toList()
     }
 
-    private fun Embuild.rootTargetUsesApplication(target: String): Boolean {
-        val rootTargets = targets()
-        val reachable = buildSet {
-            fun visit(name: String) {
-                if (!add(name)) return
-                rootTargets[name]?.dependencies
-                    ?.filter { ":" !in it }
-                    ?.forEach(::visit)
-            }
-            visit(target)
-        }
-        return rootTargets
-            .filterKeys { it in reachable }
-            .values
-            .flatMap { it.commands }
-            .any { ROOT_VARIABLE.containsMatchIn(it) && "$(APP)" in it }
-    }
+    // ---------------------------------------------------------------------------------------
+    // Module flow
+    // ---------------------------------------------------------------------------------------
 
-    private fun runRootTarget(
-        embuild: Embuild,
-        requested: String?,
-        application: Application? = null,
-    ) {
-        val targets = buildSet {
-            addAll(TargetRules.builtInNames)
-            addAll(embuild.targets().keys)
-            addAll(if (embuild.doxygen != null) setOf("docs") else emptySet())
-        }.toList().sorted()
-        if (targets.isEmpty()) {
+    private fun runModuleFlow(embuild: Embuild) {
+        val modules = embuild.modules
+        if (modules.isEmpty()) {
             EmptyState.show(
                 terminal,
-                "No root targets",
-                "The project-root Makefile does not expose any runnable targets.",
+                "No modules",
+                "This project does not contain any build modules.",
+                "embuild module",
+            )
+            return
+        }
+
+        val knownModules = modules.map { it.name }.toSet()
+        val targetCache = mutableMapOf<String, List<String>>()
+        val choices = ModuleChoices()
+
+        val completed = runWizard(
+            listOf(
+                { promptModule(modules, choices) },
+                { promptModuleTarget(embuild, knownModules, targetCache, choices) },
+            )
+        )
+        if (!completed) {
+            info("Cancelled.")
+            return
+        }
+
+        val module = checkNotNull(choices.module)
+        val target = choices.target
+        if (target == null) {
+            EmptyState.show(
+                terminal,
+                "No documented targets",
+                "Module `${module.name}` does not expose documented Make targets.",
                 "embuild regen",
             )
             return
         }
-        val target = requested ?: terminal.choose("Select a root target", targets)
-        require(target in targets) {
-            "Root target `$target` was not found. Available targets: ${targets.joinToString(", ")}."
-        }
 
-        val targetUsesApplication = embuild.rootTargetUsesApplication(target)
-        val selectedApplication = application ?: when {
-            applicationName != null -> selectApplication(embuild, force = true)
-            targetUsesApplication && !selectApplicationProfile(embuild) ->
-                selectApplication(embuild, force = true)
-
-            else -> null
-        }
-        selectedApplication?.let { embuild.setVariable("APP", it.path) }
-        val applicationPath = selectedApplication?.path ?: embuild.projectVariables.resolve("APP")?.singleOrNull()
-        val interactiveApplication = targetUsesApplication && applicationName == null
-
-        info("Running root target '$target'...")
-        val debugDeployment = debug || (
-                interactiveApplication &&
-                        target == "deploy" &&
-                        terminal.choose(
-                            "Select deployment mode",
-                            listOf("Normal deployment", "Debug deployment"),
-                        ) == "Debug deployment"
-                )
-        val debugDefinitions = if (debugDeployment && target == "deploy") {
-            listOf("OPENOCD_GDB=")
-        } else {
-            emptyList()
-        }
-        val command = buildList {
-            addAll(listOf("make"))
-            addAll(embuild.rootDefinitions(target, applicationPath))
-            addAll(debugDefinitions)
-            addAll(this@Run.definitions)
-            addAll(listOf(target))
-        }
-        val exitCode = ProcessBuilder(command)
-            .directory(embuild.root.toFile())
-            .inheritIO()
-            .start()
-            .waitFor()
-        when (exitCode) {
-            0 -> ok("Root target '$target' completed successfully.")
-            else -> error("Root target '$target' failed with exit code $exitCode.")
-        }
+        info("Running target '$target' of module '${module.path}'...")
+        val exitCode = runMake(
+            directory = embuild.root.resolve(module.path),
+            arguments = buildList {
+                addAll(embuild.profileDefinitions())
+                addAll(this@Run.definitions)
+                add(target)
+            },
+        )
+        report(exitCode, "Target '$target' of module '${module.path}'")
     }
 
-    private fun selectApplicationProfile(embuild: Embuild): Boolean {
-        val profiles = embuild.profiles.keys.filter { name ->
-            embuild.profiles.getValue(name).asMap()["APP"] != null &&
-                    !name.endsWith("-debug")
+    private fun promptModule(modules: List<BuildModule>, choices: ModuleChoices): Boolean {
+        val named = moduleName
+        if (named != null) {
+            choices.module = modules.find { it.name == named }
+                ?: error("Module `$named` not found. Available modules: ${modules.joinToString(", ") { it.name }}.")
+            return false
         }
-        if (profiles.isEmpty()) return false
 
-        val initialIndex = profiles.indexOf(embuild.selectedProfile).takeIf { it >= 0 } ?: 0
-        embuild.setProfile(terminal.choose("Select a profile", profiles, initialIndex))
-        return true
+        val initial = modules.indexOfFirst { it.name == choices.module?.name }.coerceAtLeast(0)
+        choices.module = terminal.choose("Select a module to run", modules, initial) { it.name }
+        return modules.size > 1
     }
 
-    private fun applyDefinitions(
+    private fun promptModuleTarget(
         embuild: Embuild,
-        values: List<String>,
-    ) {
-        values.forEach { definition ->
-            val parts = definition.split('=', limit = 2)
-            require(parts.size == 2 && parts[0].isNotBlank()) {
-                "Definitions must use NAME=value syntax."
+        knownModules: Set<String>,
+        cache: MutableMap<String, List<String>>,
+        choices: ModuleChoices,
+    ): Boolean {
+        val module = choices.module ?: return false
+        val previous = choices.target
+        choices.target = null
+
+        val names = cache.getOrPut(module.name) {
+            terminal.loading("Reading the targets of module ${module.name}...") {
+                module.getMetadata(knownModules, embuild.root).targets.map { it.name }
             }
+        }
 
-            embuild.setVariable(parts[0], parts[1])
+        val requested = requestedTarget
+        if (requested != null) {
+            if (requested !in names) {
+                val hint = if (names.isEmpty()) "" else " Available targets: ${names.joinToString(", ")}."
+                error("Target `$requested` not found in module `${module.name}`.$hint")
+            }
+            choices.target = requested
+            return false
+        }
+
+        if (names.isEmpty()) return false // reported once the wizard is done
+
+        val initial = names.indexOf(previous).coerceAtLeast(0)
+        choices.target = terminal.choose("Select a target of ${module.name}", names, initial)
+        return names.size > 1
+    }
+
+    private fun Embuild.profileDefinitions(): List<String> =
+        selectedProfileVariables.map { (name, value) -> "$name=$value" }
+
+    // ---------------------------------------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------------------------------------
+
+    /** Runs `make` with [arguments] in [directory] and returns its exit code. */
+    private fun runMake(directory: Path, arguments: List<String>): Int {
+        val command = listOf("make") + arguments
+        feedback.debug("Running `${command.joinToString(" ")}` in $directory")
+        return try {
+            ProcessBuilder(command)
+                .directory(directory.toFile())
+                .inheritIO()
+                .start()
+                .waitFor()
+        } catch (e: IOException) {
+            error("Could not start `make`: ${e.message ?: "unknown error"}. Is it installed and on your PATH?")
         }
     }
 
-    private fun selectApplication(embuild: Embuild, force: Boolean = false): Application? {
-        val applications = embuild.applications
-        if (applications.isEmpty()) {
-            require(applicationName == null) { "Application `$applicationName` was not found in this project." }
-            return null
-        }
-
-        if (applicationName != null) {
-            return applications.find { it.name == applicationName }
-                ?: error("Application `$applicationName` not found in this project.")
-        }
-
-        val shouldChoose = force || moduleName == null &&
-                (root || targetName == null && targetOption == null)
-        return if (shouldChoose) {
-            terminal.choose("Select an application", applications) { it.name }
-        } else {
-            null
-        }
-    }
-
-    private fun BuildModule.runTarget(
-        targetName: String,
-        definitions: List<String>,
-        projectRoot: Path,
-    ): Int {
-        val command = buildList {
-            addAll(listOf("make"))
-            addAll(definitions)
-            addAll(listOf(targetName))
-        }
-        val process = ProcessBuilder(command)
-            .directory(projectRoot.resolve(path).toFile())
-            .inheritIO()
-            .start()
-
-        return process.waitFor()
-    }
-
-    companion object {
-        private val ROOT_VARIABLE = Regex("""\$\(([A-Za-z_][A-Za-z0-9_]*)\)""")
+    private fun report(exitCode: Int, what: String) {
+        if (exitCode == 0) ok("$what completed successfully.") else error("$what failed with exit code $exitCode.")
     }
 }
+
+// -------------------------------------------------------------------------------------------
+// Wizard
+// -------------------------------------------------------------------------------------------
+
+/**
+ * Runs [steps] in order. A step returns `true` when it actually asked the user something.
+ * When a step throws [GoBackException], the wizard returns to the last step that asked
+ * something (skipping steps that were answered by flags or had nothing to choose from).
+ *
+ * Returns `false` when the user backed out of the very first question.
+ */
+private fun runWizard(steps: List<() -> Boolean>): Boolean {
+    val asked = ArrayDeque<Int>()
+    var index = 0
+    while (index < steps.size) {
+        try {
+            if (steps[index]()) asked.addLast(index)
+            index++
+        } catch (_: GoBackException) {
+            index = asked.removeLastOrNull() ?: return false
+        }
+    }
+    return true
+}
+
+private class RootChoices(
+    var target: String? = null,
+    var profile: String? = null,
+    var application: Application? = null,
+)
+
+private data class ProfileChoice(
+    val name: String?,
+    val label: String,
+)
+
+private class ModuleChoices(
+    var module: BuildModule? = null,
+    var target: String? = null,
+)
+
+// -------------------------------------------------------------------------------------------
+// Root Makefile analysis
+// -------------------------------------------------------------------------------------------
+
+private class RootTargetInfo(
+    val dependencies: List<String>,
+    val commands: List<String>,
+)
+
+/** A snapshot of the root targets, built once and queried several times. */
+private class RootGraph(private val targets: Map<String, RootTargetInfo>) {
+
+    val names: Set<String> get() = targets.keys
+
+    /** [target] plus every root target it depends on (module-qualified `a:b` dependencies are skipped). */
+    private fun reachableFrom(target: String): Set<String> = buildSet {
+        fun visit(name: String) {
+            if (!add(name)) return
+            targets[name]?.dependencies
+                ?.filter { ":" !in it }
+                ?.forEach(::visit)
+        }
+        visit(target)
+    }
+
+    private fun commandsOf(target: String): List<String> {
+        val reachable = reachableFrom(target)
+        return targets.filterKeys { it in reachable }.values.flatMap { it.commands }
+    }
+
+    fun usesApplication(target: String): Boolean =
+        commandsOf(target).any { APPLICATION_REFERENCE.containsMatchIn(it) }
+
+    /**
+     * Whether [target] may need an application. Built-in targets (`deploy`, `build`, ...) are
+     * generated rules that are not part of the analysed targets, so they cannot be inspected
+     * and are assumed to need one. Only a known custom target that never mentions `APP` is
+     * treated as not needing it.
+     */
+    fun mayUseApplication(target: String): Boolean =
+        target !in targets || usesApplication(target)
+
+    fun referencedVariables(target: String): Set<String> =
+        commandsOf(target)
+            .flatMap { command -> VARIABLE_REFERENCE.findAll(command).map { it.groupValues[1] }.toList() }
+            .toSet()
+}
+
+/** Matches `$(NAME)` and `${NAME}`. */
+private val VARIABLE_REFERENCE = Regex("""\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]""")
+
+/** Matches `$(APP)` and `${APP}`. */
+private val APPLICATION_REFERENCE = Regex("""\$[({]APP[)}]""")

@@ -21,8 +21,18 @@ import io.github.rafap.embuild.module.TargetRules
 
 class Summary : FCliktCommand() {
 
-    override fun help(context: Context): String =
-        "Show a summary of the current **Embuild** project."
+    override fun help(context: Context): String = """
+    Display a detailed overview of the current **Embuild** project.
+
+    Explore project configuration, modules, dependencies, compiler flags, build profiles, variables, targets, and generated files. You can also inspect an individual module or export the project summary as JSON.
+
+    > **Examples:**
+    
+      - `embuild summary`: Display the complete project overview.
+      - `embuild summary --module drivers`: Display detailed information about the drivers module.
+      - `embuild summary --json`: Export the project summary in JSON format.
+      - `embuild summary -D CC=clang`: Display the project summary with a temporary compiler override.
+    """.trimIndent()
 
     private val module by option(
         "--module", "-m",

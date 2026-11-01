@@ -9,8 +9,16 @@ import io.github.rafap.embuild.core.project.Project
 
 class Init : FCliktCommand() {
 
-    override fun help(context: Context): String =
-        "Set up a new **Embuild** project in the current folder."
+    override fun help(context: Context): String = """
+    Initialize a new **Embuild** project in the current directory.
+
+    Creates the project configuration, optionally lets you add modules interactively, and generates the required project files and local wrapper.
+
+    > **Examples:**
+    
+      - `embuild init my-project`: Initialize a project named 'my-project'.
+      - `embuild init firmware`: Create a project for an embedded firmware application.
+    """.trimIndent()
 
     private val name by argument(help = "Name of the new project.")
 
@@ -20,9 +28,7 @@ class Init : FCliktCommand() {
             error("An Embuild project ('$existingName') already exists in this directory.")
         }
         alert(
-            "The current version of Embuild is in early development. " +
-                    "In the future you will be able to specify the modules when initializing a " +
-                    "project, but for now you will have to edit the project file manually to add modules."
+            "The current version of Embuild is in early development. " + "In the future you will be able to specify the modules when initializing a " + "project, but for now you will have to edit the project file manually to add modules."
         )
         val embuild = Embuild(Project(name))
 

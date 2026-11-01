@@ -4,8 +4,16 @@ import com.github.ajalt.clikt.core.Context
 
 class Check : FCliktCommand() {
 
-    override fun help(context: Context): String =
-        "Check the current **Embuild** project for errors and inconsistencies."
+    override fun help(context: Context): String = """
+    Validate the current **Embuild** project configuration.
+
+    Checks for configuration errors and inconsistencies before building or executing project targets.
+
+    > **Examples:**
+    
+        - `embuild check`: Validate the current project.
+        - `embuild --debug check`: Validate the project with verbose diagnostic output.
+    """.trimIndent()
 
     override fun run() {
         loadEmbuild().check()

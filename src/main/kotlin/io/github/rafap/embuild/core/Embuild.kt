@@ -95,7 +95,18 @@ data class Embuild(val project: Project) {
 
     fun removeTarget(name: String) = project.removeTarget(name)
 
-    fun store() = project.store()
+    private fun storeProject() {
+        project.store()
+    }
+
+    /**
+     * Saves the project and regenerates its Makefiles.
+     */
+    fun store() {
+        storeProject()
+        writeMakefiles()
+    }
+
     fun check() {
         project.fillModuleVariables()
         project.check()
@@ -104,7 +115,7 @@ data class Embuild(val project: Project) {
     fun regenerateProject() {
         ensureApplicationProfiles()
         check()
-        store()
+        storeProject()
     }
 
     fun writeMakefiles() = project.writeModules()
@@ -119,7 +130,7 @@ data class Embuild(val project: Project) {
         val removed = project.optimizeDependencies()
         check()
         writeMakefiles()
-        store()
+        storeProject()
         return removed
     }
 

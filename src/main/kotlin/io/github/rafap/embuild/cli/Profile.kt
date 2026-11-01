@@ -9,8 +9,18 @@ import io.github.rafap.embuild.cli.ui.textinput.TextPrompt.Companion.ask
 import io.github.rafap.embuild.core.BuildProfile
 
 class Profile : FCliktCommand(name = "profile") {
-    override fun help(context: Context): String =
-        "List, select, or define reusable build profiles."
+    override fun help(context: Context): String = """
+    Manage reusable build profiles for the current **Embuild** project.
+
+    Create profiles containing project variable definitions, select the active profile, or inspect the available profiles. Profiles allow you to maintain different configurations for applications, build environments, and deployment modes.
+
+    **Examples:**
+    
+      - `embuild profile`: Interactively select a profile or clear the current selection.
+      - `embuild profile --select lab5-debug`: Select the lab5-debug profile.
+      - `embuild profile lab5 --variables "APP=labs/lab5"`: Create a profile for the lab5 application.
+      - `embuild profile lab5-debug --variables "APP=labs/lab5 OPENOCD_GDB="`: Create a debugging profile with custom variables.
+    """.trimIndent()
 
     private val name by argument().optional()
     private val variables by option(

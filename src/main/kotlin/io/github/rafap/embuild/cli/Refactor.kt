@@ -7,8 +7,19 @@ import io.github.rafap.embuild.cli.ui.Confirmation.Companion.confirm
 import io.github.rafap.embuild.cli.ui.textinput.TextPrompt.Companion.ask
 
 class Refactor : FCliktCommand(name = "refactor") {
-    override fun help(context: Context): String =
-        "Refactor project configuration by introducing shared project-level settings."
+    override fun help(context: Context): String = """
+    Refactor the current **Embuild** project configuration.
+
+    Centralize shared compiler settings and repeated build flags at project level, reducing duplicated definitions across modules. You can also configure the project-wide C compiler and optionally update modules to use it.
+
+    **Examples:**
+    
+      - `embuild refactor`: Configure the project-wide C compiler interactively.
+      - `embuild refactor --compiler clang`: Set Clang as the project compiler.
+      - `embuild refactor --compiler gcc --yes`: Set GCC and automatically adopt it in matching modules.
+      - `embuild refactor --duplicates`: Find and centralize duplicated compiler and linker definitions.
+      - `embuild refactor --duplicates --compiler clang`: Centralize duplicated settings and configure the project compiler.
+    """.trimIndent()
 
     private val compiler by option(
         "-c", "--compiler",

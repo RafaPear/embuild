@@ -23,8 +23,19 @@ import java.io.IOException
 
 class Module : FCliktCommand() {
 
-    override fun help(context: Context): String =
-        "Add, remove or edit a module of the current **Embuild** project."
+    override fun help(context: Context): String = """
+    Manage build modules in the current **Embuild** project.
+
+    Add new modules, register existing directories, duplicate, edit, or remove modules. Configure applications and static libraries with compiler settings and dependencies.
+
+    > **Examples:**
+    
+      - `embuild module`: Open the interactive module manager.
+      - `embuild module --add drivers`: Add a static library module.
+      - `embuild module --add labs/lab1 --type application`: Add an application module.
+      - `embuild module --add app --dependencies "drivers utils"`: Add a module with library dependencies.
+      - `embuild module --remove drivers`: Remove an existing module.
+    """.trimIndent()
 
     val multiple: Boolean by option(
         "-m", "--multiple",

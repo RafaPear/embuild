@@ -30,10 +30,17 @@ class Targets : FCliktCommand() {
     private val json by option("-j", "--json", help = "Print machine-readable JSON.").flag()
 
     override fun help(context: Context): String = """
-        Display available targets and parameters for the project or a module.
+    Display available Make targets and parameters for the project or one of its modules.
 
-        Use --root for project targets or --module to select a module non-interactively;
-        without either option, a module is selected interactively.
+    Inspect project-level built-in and custom targets, or explore a module's documented targets, usage instructions, and build parameters. Results can also be exported as JSON for use in scripts and other tools.
+
+    > **Examples:**
+    
+      - `embuild targets`: Select a module and display its targets and parameters.
+      - `embuild targets --root`: Display project-level targets.
+      - `embuild targets --module drivers`: Display targets and parameters for the drivers module.
+      - `embuild targets --module drivers --json`: Export the module's targets and parameters as JSON.
+      - `embuild targets --root --json`: Export project-level targets as JSON.
     """.trimIndent()
 
     override fun run() {
@@ -49,11 +56,10 @@ class Targets : FCliktCommand() {
             val metadata = module.getMetadata(known, embuild.root)
             terminal.println(
                 """{"module":"${module.name}","targets":[${metadata.targets.joinToString(",") { "\"${it.name}\"" }}],"variables":[${
-                    metadata.variables.joinToString(
-                        ","
-                    ) { "\"${it.name}\"" }
-                }]}"""
-            )
+                metadata.variables.joinToString(
+                    ","
+                ) { "\"${it.name}\"" }
+            }]}""")
             return
         }
         printMetadata(module, embuild)
@@ -97,8 +103,7 @@ class Targets : FCliktCommand() {
             error("Cannot select a module from an empty project.")
         }
         requestedName?.let { name ->
-            return modules.find { it.name == name }
-                ?: error("Module `$name` not found in this project.")
+            return modules.find { it.name == name } ?: error("Module `$name` not found in this project.")
         }
 
         return terminal.choose(

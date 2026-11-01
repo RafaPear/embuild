@@ -14,14 +14,18 @@ class Optimize : FCliktCommand() {
         help = "Skip the confirmation prompt.",
     ).flag()
 
-    override fun help(context: Context): String =
-        """
-        Optimize dependencies of the current Embuild project.
-        This command will analyze the dependencies of all modules in the project and attempt to optimize them.
-        It will remove any unnecessary dependencies and update the Makefiles accordingly.
-        Note: This command may modify the project configuration and Makefiles. It is recommended to back up your
-        project before running this command.
-        """.trimIndent()
+    override fun help(context: Context): String = """
+    Optimize dependencies of the current **Embuild** project.
+
+    Analyze module dependencies and remove unnecessary dependencies. Updates the project configuration and regenerates the Makefiles accordingly.
+
+    This operation modifies project configuration and generated files, but does not delete module directories or source files.
+
+    > **Examples:**
+    
+      - `embuild optimize`: Analyze dependencies and review the changes before applying them.
+      - `embuild optimize --yes`: Optimize dependencies without requesting confirmation.
+    """.trimIndent()
 
     override fun run() {
         alert(

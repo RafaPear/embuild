@@ -9,26 +9,21 @@ import io.github.rafap.embuild.core.Embuild
 import java.io.File
 
 class Regen : FCliktCommand() {
-    override fun help(context: Context): String =
-        """
-        **Regenerate project files and the local Embuild wrapper.**
+    override fun help(context: Context): String = """
+    Regenerate project files and the local **Embuild** wrapper.
 
-        Pass one or more options, or none to pick interactively:
+    Update the project configuration, regenerate module Makefiles, or refresh the local wrapper. Select individual operations or regenerate everything at once.
+
+    When no operation is specified, an interactive selector lets you choose what to regenerate.
+
+    > **Examples:**
     
-        - `--regen-project`: reindex modules and verify dependencies
-        - `--regen-makefiles`: rewrite the Makefiles of all modules
-        - `--regen-wrapper`: refresh the local distribution wrapper
-        - Generated files are rewritten together with the project files
-        - `--regen-all`: do all of the above
-        
-        **Examples**
-    
-        ```
-        embuild regen --regen-makefiles
-        embuild regen -p -m
-        embuild regen --regen-all
-        ```
-        """.trimIndent()
+      - `embuild regen`: Choose which project files to regenerate interactively.
+      - `embuild regen --regen-project`: Reindex modules and validate the project configuration.
+      - `embuild regen --regen-makefiles`: Regenerate Makefiles for all modules.
+      - `embuild regen --regen-wrapper`: Refresh the local Embuild wrapper.
+      - `embuild regen --regen-all`: Regenerate the project configuration, Makefiles, and wrapper.
+    """.trimIndent()
 
     private val regenWrapper by option(
         "--regen-wrapper", "-w",

@@ -79,7 +79,7 @@ internal object ProjectMakefileWriter {
                     else dependency.replace(":", "--")
                 }
                 appendLine("$targetName: ${targetDependencies.joinToString(" ")}")
-                target.commands.forEach { appendLine("\t${project.projectVariables.expand(it)}") }
+                target.commands.forEach { appendLine("\t$it") }
                 appendLine()
             }
             project.doxygen?.let { config ->

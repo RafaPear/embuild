@@ -14,8 +14,17 @@ class ManageTargets : FCliktCommand(name = "target") {
     private val commands by option("-c", "--commands", help = "Semicolon-separated target commands.")
     private val dependencies by option("-d", "--dependencies", help = "Space-separated target dependencies.")
     private val description by option("-s", "--description")
-    override fun help(context: Context): String =
-        "Add, edit or remove project and module-specific Make targets."
+    override fun help(context: Context): String = """
+    Manage custom Make targets for the project or its modules.
+
+    Create, edit, and remove targets with custom commands and dependencies. Targets can be defined at the project level or associated with individual modules.
+
+    **Examples:**
+    
+      - `embuild target`: Open the interactive target manager.
+      - `embuild target --add flash --dependencies build --commands "openocd -c 'program firmware.bin'"`: Add a project target that depends on build.
+      - `embuild target --remove flash`: Remove a custom project target.
+    """.trimIndent()
 
     override fun run() {
         val embuild = loadEmbuild()
@@ -105,24 +114,22 @@ class ManageTargets : FCliktCommand(name = "target") {
         return CustomTarget(dependencies, commands, description, usage)
     }
 
-    private fun targetName(existing: Set<String>): String =
-        terminal.ask("Target name") { value ->
-            when {
-                value.isBlank() -> "Target name cannot be empty."
-                !TargetRules.isValidName(value) -> "Use letters, numbers, '.', '_' or '-'."
-                TargetRules.isBuiltIn(value) -> "That target name is reserved."
-                value in existing -> "That target already exists."
-                else -> null
-            }
+    private fun targetName(existing: Set<String>): String = terminal.ask("Target name") { value ->
+        when {
+            value.isBlank() -> "Target name cannot be empty."
+            !TargetRules.isValidName(value) -> "Use letters, numbers, '.', '_' or '-'."
+            TargetRules.isBuiltIn(value) -> "That target name is reserved."
+            value in existing -> "That target already exists."
+            else -> null
         }
+    }
 
-    private fun chooseExisting(existing: Set<String>, action: String): String? =
-        if (existing.isEmpty()) {
-            warn("There are no custom targets to $action.")
-            null
-        } else {
-            terminal.choose("Which target to $action?", existing.toList())
-        }
+    private fun chooseExisting(existing: Set<String>, action: String): String? = if (existing.isEmpty()) {
+        warn("There are no custom targets to $action.")
+        null
+    } else {
+        terminal.choose("Which target to $action?", existing.toList())
+    }
 
     private fun save(embuild: Embuild) {
         embuild.regenerate()
