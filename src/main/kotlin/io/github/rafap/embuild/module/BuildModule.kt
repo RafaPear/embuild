@@ -1,18 +1,19 @@
 package io.github.rafap.embuild.module
 
+import io.github.rafap.embuild.core.files.GeneratedFile
 import io.github.rafap.embuild.module.metadata.MakeMetadata
 import io.github.rafap.embuild.module.metadata.MakeMetadataParser
 import io.github.rafap.embuild.module.metadata.variables.Variables
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
-import java.io.File
+import java.nio.file.Path
 
 @Serializable
 sealed class BuildModule {
     protected abstract val internalPath: String
     protected abstract var internalCc: String
-    protected abstract val internalCflags: List<String>
+    protected abstract var internalCflags: List<String>
     protected abstract val internalDependencies: List<String>
 
     /** User-defined variables from the TOML. */
@@ -20,7 +21,10 @@ sealed class BuildModule {
     var userVariables: Variables? = null
 
     @SerialName("targets")
-    var customTargets: MutableMap<String, CustomTarget> = linkedMapOf()
+    var customTargets: MutableMap<String, CustomTarget>? = null
+
+    @SerialName("files")
+    var generatedFiles: MutableList<GeneratedFile>? = null
 
     /** Variables inherited from the project. Runtime only, never written to the TOML. */
     @Transient
@@ -66,7 +70,11 @@ sealed class BuildModule {
     val cc: String get() = vars.expand(internalCc)
 
     fun useVariableAsCompiler(variable: String = "CC") {
-        internalCc = "\${$variable}"
+        internalCc = $$"${$$variable}"
+    }
+
+    fun useVariableAsCflags(variable: String = "CFLAGS") {
+        internalCflags = listOf($$"${$$variable}")
     }
 
     /** Each entry is expanded, then split on whitespace, so `${CFLAGS}` becomes several flags. */
@@ -92,8 +100,8 @@ sealed class BuildModule {
 
     fun getModulePaths(): ModulePaths = ModulePaths(path)
 
-    fun getMetadata(knownModules: Set<String>): MakeMetadata {
-        val makefile = File(getModulePaths().getMakefilePath())
+    fun getMetadata(knownModules: Set<String>, projectRoot: Path = Path.of("").toAbsolutePath()): MakeMetadata {
+        val makefile = projectRoot.resolve(getModulePaths().getMakefilePath()).toFile()
         if (!makefile.isFile) return MakeMetadata.EMPTY
 
         return MakeMetadataParser.parse(makefile.readText(), knownModules)

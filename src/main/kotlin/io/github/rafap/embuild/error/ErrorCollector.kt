@@ -1,7 +1,5 @@
 package io.github.rafap.embuild.error
 
-import com.sun.tools.javac.code.TypeAnnotationPosition.field
-
 class ErrorCollector {
     /** Cópia só de leitura das exceções guardadas. */
     private val _errors = mutableListOf<Throwable>()

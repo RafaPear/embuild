@@ -3,8 +3,7 @@ package io.github.rafap.embuild.cli
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import io.github.rafap.embuild.core.Embuild
-import io.github.rafap.embuild.core.Project
+import com.github.ajalt.clikt.parameters.types.choice
 import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
 import io.github.rafap.embuild.cli.ui.OptionPane.Companion.askYesNo
 import io.github.rafap.embuild.cli.ui.OptionPane.Companion.choose
@@ -13,14 +12,14 @@ import io.github.rafap.embuild.cli.ui.SelectorPane.Companion.selectMany
 import io.github.rafap.embuild.cli.ui.page.UiPage
 import io.github.rafap.embuild.cli.ui.page.buildPage
 import io.github.rafap.embuild.cli.ui.textinput.TextPrompt.Companion.ask
+import io.github.rafap.embuild.core.Embuild
+import io.github.rafap.embuild.core.project.Project
 import io.github.rafap.embuild.module.Application
 import io.github.rafap.embuild.module.BuildModule
 import io.github.rafap.embuild.module.StaticLibrary
 import io.github.rafap.embuild.module.metadata.variables.Variables
-import jdk.internal.module.ModuleInfo
 import java.io.File
 import java.io.IOException
-import java.lang.classfile.Attributes.module
 
 class Module : FCliktCommand() {
 
@@ -31,8 +30,26 @@ class Module : FCliktCommand() {
         "-m", "--multiple",
         help = "Allow multiple modules to be added at once.",
     ).flag()
+    private val addPath by option("-a", "--add", help = "Add a module non-interactively using this path.")
+    private val removeName by option("-r", "--remove", help = "Remove a module non-interactively.")
+    private val moduleType by option("-t", "--type", help = "Module type for --add: library or application.")
+        .choice("library", "application")
+    private val compiler by option("-c", "--compiler", help = "Compiler for --add.")
+    private val dependencies by option("-d", "--dependencies", help = "Space-separated library dependencies for --add.")
 
     override fun run() {
+        if (addPath != null || removeName != null) {
+            val embuild = loadEmbuild()
+            when {
+                addPath != null -> addNonInteractive(embuild)
+                removeName != null -> {
+                    embuild.removeModule(removeName!!)
+                    embuild.regenerate()
+                    ok("Module `${removeName}` removed.")
+                }
+            }
+            return
+        }
         do {
             val embuild = loadEmbuild()
             val project = embuild.project
@@ -49,6 +66,21 @@ class Module : FCliktCommand() {
             )
             action()
         } while (multiple)
+    }
+
+    private fun addNonInteractive(embuild: Embuild) {
+        val path = addPath!!.trim()
+        require(path.isNotBlank()) { "Module path cannot be blank." }
+        val cc = compiler ?: embuild.configuredCompiler ?: "cc"
+        embuild.setVariable("CC", cc)
+        val deps = dependencies.orEmpty().split(Regex("\\s+")).filter(String::isNotBlank)
+        val module = when (moduleType ?: "library") {
+            "application" -> Application(path, $$"${CC}", internalDependencies = deps)
+            else -> StaticLibrary(path, $$"${CC}", internalDependencies = deps)
+        }
+        embuild.addModule(module)
+        embuild.regenerate()
+        ok("Module `${module.name}` added.")
     }
 
 
@@ -70,10 +102,7 @@ class Module : FCliktCommand() {
             return
         }
 
-        Regen().apply {
-            regenProject(Embuild(project))
-            regenMakefiles(Embuild(project))
-        }
+        Embuild(project).regenerate()
 
         ok("Module `${info.name}` added from the existing directory.")
     }
@@ -97,13 +126,15 @@ class Module : FCliktCommand() {
                 !dir.isDirectory -> "`$clean` is not a directory."
                 project.getModule(moduleNameOf(clean)) != null ->
                     "A module named `${moduleNameOf(clean)}` already exists."
+
                 else -> null
             }
         }.trim().trimEnd('/')
 
         // Regenerating would overwrite an existing Makefile, so ask first.
         if (File(resolveDir(project, path), "Makefile").exists()) {
-            val proceed = terminal.askYesNo("`$path` already has a Makefile. Embuild will overwrite it when generating. Continue?")
+            val proceed =
+                terminal.askYesNo("`$path` already has a Makefile. Embuild will overwrite it when generating. Continue?")
             if (!proceed) throw CancelledException()
         }
 
@@ -129,10 +160,7 @@ class Module : FCliktCommand() {
             return
         }
 
-        Regen().apply {
-            regenProject(Embuild(project))
-            regenMakefiles(Embuild(project))
-        }
+        Embuild(project).regenerate()
 
         ok("Module `${info.name}` added.")
     }
@@ -164,7 +192,7 @@ class Module : FCliktCommand() {
             ).substringBefore(" (project default)")
         }
         project.setVariable("CC", cc)
-        info.copy(cc = "\${CC}")
+        info.copy(cc = $$"${CC}")
     }
 
     private fun dependenciesPage(project: Project): UiPage<ModuleInfo> = UiPage { info ->
@@ -273,10 +301,7 @@ class Module : FCliktCommand() {
                 }
             }
 
-            Regen().apply {
-                regenProject(Embuild(project))
-                regenMakefiles(Embuild(project))
-            }
+            Embuild(project).regenerate()
 
             ok("Module `${source.name}` duplicated as `$newName`.")
         } catch (_: CancelledException) {
@@ -305,8 +330,9 @@ class Module : FCliktCommand() {
         save(project, "Could not remove module `$moduleName`.") {
             project.removeModule(moduleName)
         }
+        Embuild(project).regenerate()
 
-        ok("Module `$moduleName` removed. Its files were not deleted.")
+        ok("Module `$moduleName` and its files were removed.")
     }
 
     // --------------------------------------------------------------- edit

@@ -16,9 +16,9 @@ sealed class MakefileGen<T : BuildModule>(
     }
 
     protected fun StringBuilder.genCustomTargets() {
-        if (module.customTargets.isEmpty()) return
+        if (module.customTargets.isNullOrEmpty()) return
         addComment("Custom targets")
-        for ((name, target) in module.customTargets) {
+        for ((name, target) in module.customTargets.orEmpty()) {
             addDoc(target.description, target.usage)
             appendLine("$name: ${target.dependencies.joinToString(" ")}")
             target.commands.forEach { appendLine("\t${module.vars.expand(it)}") }

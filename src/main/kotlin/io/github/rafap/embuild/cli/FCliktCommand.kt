@@ -3,8 +3,9 @@ package io.github.rafap.embuild.cli
 import com.github.ajalt.clikt.core.CliktCommand
 import com.github.ajalt.clikt.core.installMordantMarkdown
 import com.github.ajalt.mordant.terminal.Terminal
-import io.github.rafap.embuild.core.Embuild
+import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
 import io.github.rafap.embuild.cli.ui.Messages
+import io.github.rafap.embuild.core.Embuild
 
 abstract class FCliktCommand(name: String? = null) : CliktCommand(name) {
     protected val terminal by lazy { Terminal() }
@@ -31,11 +32,15 @@ abstract class FCliktCommand(name: String? = null) : CliktCommand(name) {
 
     protected fun loadEmbuild(): Embuild {
         requireProjectExists()
-        return Embuild.load().errorIfNull("Failed to load the project. Make sure the project file is valid.")
+        return terminal.loading("Loading project...") {
+            Embuild.load()
+        }.errorIfNull("Failed to load the project. Make sure the project file is valid.")
     }
 
     protected fun loadProjectModules(): List<String> {
-        return Embuild.load()?.modules?.map { it.name } ?: listOf("")
+        return terminal.loading("Loading project modules...") {
+            Embuild.load()?.modules?.map { it.name } ?: listOf("")
+        }
     }
 
     protected fun requireProjectExists() {

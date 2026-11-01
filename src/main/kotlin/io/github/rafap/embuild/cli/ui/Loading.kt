@@ -31,13 +31,12 @@ class Loading<T>(
 
         var frame = 0
         var animationStarted = false
+        var interrupted = false
 
         try {
             try {
-                // Só mostra o loading se a operação demorar mais de 200 ms.
                 return future.get(200, TimeUnit.MILLISECONDS)
             } catch (_: TimeoutException) {
-                // A operação ainda está a decorrer: mostra a animação.
                 animationStarted = true
                 animation.update(frame)
             }
@@ -55,14 +54,25 @@ class Loading<T>(
         } catch (e: InterruptedException) {
             future.cancel(true)
             Thread.currentThread().interrupt()
+            interrupted = true
             throw e
         } finally {
             if (animationStarted) {
                 animation.clear()
             }
             executor.shutdownNow()
-            if (!executor.awaitTermination(1, TimeUnit.SECONDS)) {
-                executor.shutdownNow()
+            try {
+                if (!executor.awaitTermination(1, TimeUnit.SECONDS)) {
+                    future.cancel(true)
+                }
+            } catch (_: InterruptedException) {
+                interrupted = true
+                future.cancel(true)
+                Thread.currentThread().interrupt()
+            } finally {
+                if (interrupted) {
+                    Thread.currentThread().interrupt()
+                }
             }
         }
     }

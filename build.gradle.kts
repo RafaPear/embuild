@@ -13,6 +13,7 @@ repositories {
 
 dependencies {
     implementation(kotlin("reflect"))
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
 
     // TOML parsing
     implementation("com.akuleshov7:ktoml-core:0.7.1")

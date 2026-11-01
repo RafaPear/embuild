@@ -1,12 +1,11 @@
-
 package io.github.rafap.embuild.cli
 
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.arguments.argument
-import io.github.rafap.embuild.core.Embuild
-import io.github.rafap.embuild.core.Project
 import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
 import io.github.rafap.embuild.cli.ui.OptionPane.Companion.askYesNo
+import io.github.rafap.embuild.core.Embuild
+import io.github.rafap.embuild.core.project.Project
 
 class Init : FCliktCommand() {
 
@@ -28,16 +27,16 @@ class Init : FCliktCommand() {
         val embuild = Embuild(Project(name))
 
         if (terminal.askYesNo("Do you want to add a module to this project?")) {
-        Module().add(embuild.project)
-
-        while (terminal.askYesNo("Do you want to add another module?")) {
             Module().add(embuild.project)
-        }
+
+            while (terminal.askYesNo("Do you want to add another module?")) {
+                Module().add(embuild.project)
+            }
         }
 
         terminal.loading("Generating project files...") {
-        Regen().regenAll(embuild)
-        Regen().regenWrapper()
+            Regen().regenAll(embuild)
+            Regen().regenWrapper(embuild)
         }
 
         ok("Created Embuild project '$name'.")

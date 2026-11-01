@@ -1,4 +1,3 @@
-
 package io.github.rafap.embuild.cli
 
 import com.github.ajalt.clikt.core.Context

@@ -1,8 +1,7 @@
 package io.github.rafap.embuild.module.generator
 
-import io.github.rafap.embuild.core.Project
+import io.github.rafap.embuild.core.project.Project
 import io.github.rafap.embuild.module.Application
-import io.github.rafap.embuild.module.BuildModule
 import io.github.rafap.embuild.module.StaticLibrary
 import io.github.rafap.embuild.utils.getRelativePath
 
@@ -11,20 +10,14 @@ class ApplicationMakefileGen(
     private val project: Project,
 ) : MakefileGen<Application>(module) {
 
-    /** Direct dependencies: the ones this Makefile invokes `$(MAKE) -C` on. */
+    /** Direct and transitive dependencies, resolved from the project's library graph. */
     private val dependencies: List<StaticLibrary> by lazy {
-        module.dependencies.map { dependency ->
-            project.getStaticLibrary(dependency)
-                ?: dependencyNotFoundError(dependency)
-        }
-    }
-
-    /** Direct + transitive dependencies: needed for includes and linking. */
-    private val allDependencies: List<StaticLibrary> by lazy {
-        getAllDependencies(module).distinctBy { it.path }
+        project.getTransitiveDependencies(module)
     }
     private val outputName: String
         get() = module.vars.resolve("OUTPUT")?.singleOrNull()?.ifBlank { null } ?: module.name
+    private val linkerScripts: List<String>
+        get() = module.ldflags.flatMap { LDFLAGS_LINKER_SCRIPT.findAll(it).map { match -> match.groupValues[1] } }
 
     private fun variableName(dependency: StaticLibrary): String =
         dependency.path
@@ -34,6 +27,7 @@ class ApplicationMakefileGen(
     override fun StringBuilder.buildMakefile() {
         genCompiler()
         genPaths()
+        genPostBuildVariables()
         genDependencies()
         genFlags()
         genSources()
@@ -60,8 +54,23 @@ class ApplicationMakefileGen(
         addSeparator()
     }
 
+    private fun StringBuilder.genPostBuildVariables() {
+        val postBuild = module.vars.resolve("POST_BUILD").orEmpty()
+        val generated = setOf("BUILD_DIR", "INC_DIR", "SRC_DIR", "TARGET")
+        val references = postBuild
+            .flatMap { POST_BUILD_VARIABLE.findAll(it).map { match -> match.groupValues[1] } }
+            .map(String::uppercase)
+            .distinct()
+            .filter { it !in generated }
+
+        references.forEach { name ->
+            module.vars.resolve(name)?.let { addVariable(name, it) }
+        }
+        if (references.isNotEmpty()) addSeparator()
+    }
+
     private fun StringBuilder.genDependencies() {
-        allDependencies.forEachIndexed { index, dependency ->
+        dependencies.forEachIndexed { index, dependency ->
             if (index > 0) addSeparator()
 
             val name = variableName(dependency)
@@ -78,41 +87,26 @@ class ApplicationMakefileGen(
             )
         }
 
-        if (allDependencies.isNotEmpty()) addSeparator()
+        if (dependencies.isNotEmpty()) addSeparator()
 
         // Prerequisites: objects that already exist when make starts.
         addVariable(
             "DEPENDENCY_OBJECTS",
-            allDependencies.joinToString(" ") { $$"$($${variableName(it)}_OBJECTS)" },
+            dependencies.joinToString(" ") { $$"$($${variableName(it)}_OBJECTS)" },
         )
         // Link inputs: shell globs, expanded when the recipe runs, i.e. after
         // the dependencies were built (a parse-time wildcard would be empty
         // on a clean build).
         addVariable(
             "DEPENDENCY_OBJECT_GLOBS",
-            allDependencies.joinToString(" ") { $$"$($${variableName(it)}_BUILD_DIR)/*.o" },
+            dependencies.joinToString(" ") { $$"$($${variableName(it)}_BUILD_DIR)/*.o" },
         )
         addSeparator()
     }
 
-    private fun getAllDependencies(module: BuildModule, path: List<String> = emptyList()): List<StaticLibrary> {
-        return buildList {
-            module.dependencies.forEach { dependency ->
-                val depModule = project.getStaticLibrary(dependency)
-                    ?: dependencyNotFoundError(dependency)
-                if (depModule.name in path) {
-                    error("Circular dependency: ${(path + depModule.name).joinToString(" -> ")}.")
-                }
-
-                add(depModule)
-                addAll(getAllDependencies(depModule, path + depModule.name))
-            }
-        }
-    }
-
     private fun StringBuilder.genFlags() {
         val includes = listOf("-I$(INC_DIR)") +
-                allDependencies.map { dependency ->
+                dependencies.map { dependency ->
                     val name = variableName(dependency)
                     val includePath = dependency.getModulePaths().getRelativeIncDir()
 
@@ -132,11 +126,11 @@ class ApplicationMakefileGen(
         addVariable("DEPS", "$(OBJECTS:.o=.d)")
         addSeparator()
 
-        val phonyTargets = (
-                listOf("all", "build", "clean") +
-                        dependencies.map { it.path } +
-                        module.customTargets.keys
-                ).joinToString(" ")
+        val phonyTargets = buildList {
+            addAll(listOf("all", "build", "clean"))
+            this@ApplicationMakefileGen.dependencies.mapTo(this) { it.path }
+            addAll(this@ApplicationMakefileGen.module.customTargets.orEmpty().keys)
+        }.joinToString(" ")
 
         appendLine(".DEFAULT_GOAL := all")
         appendLine(".PHONY: $phonyTargets")
@@ -191,15 +185,21 @@ class ApplicationMakefileGen(
 
         addTarget(
             "$(TARGET)",
-            listOf(
-                "$(OBJECTS)",
-                "$(DEPENDENCY_OBJECTS)",
-            ) + orderOnly,
+            buildList {
+                addAll(
+                    listOf(
+                        "$(OBJECTS)",
+                        "$(DEPENDENCY_OBJECTS)",
+                    )
+                )
+                addAll(this@ApplicationMakefileGen.linkerScripts)
+                addAll(orderOnly)
+            },
             listOf(
                 "mkdir -p $(@D)",
                 "$(CC) $(LDFLAGS) $(OBJECTS) " +
                         "$(DEPENDENCY_OBJECT_GLOBS) -o $@",
-            ),
+            ) + module.vars.resolve("POST_BUILD").orEmpty().map(module.vars::expand),
         )
 
         appendLine("-include $(DEPS)")
@@ -219,5 +219,10 @@ class ApplicationMakefileGen(
                     "in project '${project.name}' " +
                     "for module '${module.path}'.",
         )
+    }
+
+    companion object {
+        private val POST_BUILD_VARIABLE = Regex("""\$\(([A-Za-z_][A-Za-z0-9_]*)\)""")
+        private val LDFLAGS_LINKER_SCRIPT = Regex("""(?:^|\s)-T\s+(\S+)""")
     }
 }

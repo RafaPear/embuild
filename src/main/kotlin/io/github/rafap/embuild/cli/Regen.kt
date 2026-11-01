@@ -3,8 +3,9 @@ package io.github.rafap.embuild.cli
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import io.github.rafap.embuild.core.Embuild
+import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
 import io.github.rafap.embuild.cli.ui.SelectorPane
+import io.github.rafap.embuild.core.Embuild
 import java.io.File
 
 class Regen : FCliktCommand() {
@@ -55,46 +56,53 @@ class Regen : FCliktCommand() {
         if (!regenWrapper && !regenAll && !regenMakefiles && !regenProject) {
             val selected = SelectorPane(
                 terminal, "Select what to regenerate", listOf(
-                "Project configuration" to { regenProject(embuild) },
-                "Makefiles" to { regenMakefiles(embuild) },
-                "Local wrapper" to { regenWrapper() },
-            )).show()?.ifEmpty { error("No options selected.") }
+                    "Project configuration" to { regenProject(embuild) },
+                    "Makefiles" to { regenMakefiles(embuild) },
+                    "Local wrapper" to { regenWrapper(embuild) },
+                )
+            ).show()?.ifEmpty { error("No options selected.") }
                 ?: error("Regeneration cancelled.")
 
             for (action in selected) action()
         }
 
         if (regenAll) {
-            regenAll(embuild)
+            terminal.loading("Regenerating project files and local wrapper...") {
+                val embuild = loadEmbuild()
+                regenAll(embuild)
+            }
             return
         }
 
         if (regenProject) regenProject(embuild)
         if (regenMakefiles) regenMakefiles(embuild)
-        if (regenWrapper) regenWrapper()
+        if (regenWrapper) regenWrapper(embuild)
     }
 
     fun regenAll(embuild: Embuild) {
         regenProject(embuild)
         regenMakefiles(embuild)
-        regenWrapper()
-
-        ok("Project regenerated successfully."); embuild.store()
+        regenWrapper(embuild)
+        embuild.store()
     }
 
     fun regenProject(embuild: Embuild) {
-        info("Validating project configuration..."); embuild.regenerateProject()
-        ok("Project regenerated successfully.")
+        info("Regenerating project configuration...")
+        embuild.regenerateProject()
+        ok("Project configuration regenerated.")
     }
 
     fun regenMakefiles(embuild: Embuild) {
-        info("Writing Makefiles..."); embuild.writeMakefiles()
-        ok("Makefiles regenerated successfully.")
+        info("Regenerating Makefiles...")
+        embuild.ensureApplicationProfiles()
+        embuild.writeMakefiles()
+        embuild.store()
+        ok("Makefiles regenerated.")
     }
 
-    fun regenWrapper() {
-        info("Regenerating local Embuild distribution wrapper...")
-        val root = File(System.getProperty("user.dir")).canonicalFile
+    fun regenWrapper(embuild: Embuild) {
+        info("Regenerating local Embuild wrapper...")
+        val root = embuild.root.toFile().canonicalFile
         val source = runningInstallDir().canonicalFile
         val destination = File(root, "wrapper")
         val wrapper = File(root, "embuild")
@@ -121,10 +129,10 @@ class Regen : FCliktCommand() {
                 "",
             ).joinToString("\n")
         )
+        ok("Local Embuild wrapper regenerated.")
         check(wrapper.setExecutable(true, false)) {
             "Could not make ${wrapper.absolutePath} executable."
         }
-        ok("Local Embuild distribution wrapper regenerated successfully.")
     }
 
     /** Pasta da instalação em execução (a que contém `bin/` e `lib/`). */

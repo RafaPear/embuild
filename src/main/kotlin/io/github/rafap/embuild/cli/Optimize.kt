@@ -13,6 +13,7 @@ class Optimize : FCliktCommand() {
         "--yes", "-y",
         help = "Skip the confirmation prompt.",
     ).flag()
+
     override fun help(context: Context): String =
         """
         Optimize dependencies of the current Embuild project.

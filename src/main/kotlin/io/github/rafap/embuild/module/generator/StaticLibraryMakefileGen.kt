@@ -1,6 +1,6 @@
 package io.github.rafap.embuild.module.generator
 
-import io.github.rafap.embuild.core.Project
+import io.github.rafap.embuild.core.project.Project
 import io.github.rafap.embuild.module.StaticLibrary
 import io.github.rafap.embuild.utils.getRelativePath
 
@@ -12,9 +12,7 @@ class StaticLibraryMakefileGen(
         dependency.path.uppercase().replace(Regex("[^A-Z0-9_]"), "_")
 
     private val dependencies: List<StaticLibrary> by lazy {
-        module.dependencies.map { dependency ->
-            project.getStaticLibrary(dependency) ?: dependencyNotFoundError(dependency)
-        }
+        project.getTransitiveDependencies(module)
     }
 
     override fun StringBuilder.buildMakefile() {
@@ -61,9 +59,11 @@ class StaticLibraryMakefileGen(
         addVariable("DEPS", "$(OBJECTS:.o=.d)")
         addSeparator()
 
-        val phonyTargets = (
-                listOf("all", "clean", "build") + dependencies.map { it.path } + module.customTargets.keys
-                ).joinToString(" ")
+        val phonyTargets = buildList {
+            addAll(listOf("all", "clean", "build"))
+            this@StaticLibraryMakefileGen.dependencies.mapTo(this) { it.path }
+            addAll(this@StaticLibraryMakefileGen.module.customTargets.orEmpty().keys)
+        }.joinToString(" ")
 
         appendLine(".PHONY: $phonyTargets")
         addSeparator()

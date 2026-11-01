@@ -3,20 +3,9 @@ package io.github.rafap.embuild
 import com.github.ajalt.clikt.core.ProgramResult
 import com.github.ajalt.clikt.core.main
 import com.github.ajalt.clikt.core.subcommands
-import io.github.rafap.embuild.cli.Check
-import io.github.rafap.embuild.cli.Cli
-import io.github.rafap.embuild.cli.Debug
-import io.github.rafap.embuild.cli.FCliktCommand
-import io.github.rafap.embuild.cli.Init
-import io.github.rafap.embuild.cli.ManageTargets
-import io.github.rafap.embuild.cli.Module
-import io.github.rafap.embuild.cli.Optimize
-import io.github.rafap.embuild.cli.Regen
-import io.github.rafap.embuild.cli.Refactor
-import io.github.rafap.embuild.cli.Run
-import io.github.rafap.embuild.cli.Summary
-import io.github.rafap.embuild.cli.Targets
+import io.github.rafap.embuild.cli.*
 import io.github.rafap.embuild.cli.ui.GoBackException
+import io.github.rafap.embuild.cli.ui.Messages
 import io.github.rafap.embuild.error.ErrorHandler
 import io.github.rafap.embuild.module.metadata.variables.VariablesException
 import java.io.IOException
@@ -38,6 +27,9 @@ fun main(args: Array<String>) {
             errors.forEach { messages.printError("  • ${it.message ?: it}") }
         }
         .on<FCliktCommand.CancelledException> { messages, _ -> messages.warn("Operation cancelled by user.") }
+        .on<Messages.UserErrorException> { messages, e ->
+            messages.printError(e.message ?: "An error occurred.")
+        }
         .on<IOException> { messages, e -> messages.printError("I/O error: ${e.message}") }
         .on<GoBackException> { _, _ -> exitProcess(0) } // Do nothing, just go back.
         .on<ProgramResult> { _, e -> exitProcess(e.statusCode) }
@@ -46,7 +38,7 @@ fun main(args: Array<String>) {
         Cli().subcommands(
             Init(), Targets(), Regen(),
             Module(), ManageTargets(), Summary(), Optimize(),
-            Run(), Check(), Debug(), Refactor()
+            Run(), Check(), Refactor(), Profile()
         ).main(args)
     }
 

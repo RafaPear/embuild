@@ -2,11 +2,7 @@ package io.github.rafap.embuild.cli.ui
 
 import com.github.ajalt.mordant.markdown.Markdown
 import com.github.ajalt.mordant.rendering.TextAlign
-import com.github.ajalt.mordant.rendering.TextColors.cyan
-import com.github.ajalt.mordant.rendering.TextColors.green
-import com.github.ajalt.mordant.rendering.TextColors.magenta
-import com.github.ajalt.mordant.rendering.TextColors.red
-import com.github.ajalt.mordant.rendering.TextColors.yellow
+import com.github.ajalt.mordant.rendering.TextColors.*
 import com.github.ajalt.mordant.rendering.TextStyle
 import com.github.ajalt.mordant.rendering.TextStyles.bold
 import com.github.ajalt.mordant.table.grid
@@ -18,14 +14,17 @@ import io.github.rafap.embuild.debugMode
 /** Prints labeled messages. It never exits the process. */
 class Messages(private val terminal: Terminal) {
 
+    class UserErrorException(message: String, cause: Throwable? = null) : Exception(message, cause)
+
     fun error(message: String): Nothing {
-        printError(message)
-        throw kotlin.error(message)
+        throw UserErrorException(message)
     }
 
     fun error(exception: Exception): Nothing {
-        printError(exception.message ?: "An unexpected error occurred: $exception")
-        throw exception
+        throw UserErrorException(
+            exception.message ?: "An unexpected error occurred: $exception",
+            exception,
+        )
     }
 
     fun printError(message: String, markdown: Boolean = true) {

@@ -98,6 +98,7 @@ class SelectorPane<T>(
                         cancelled = true
                         return@read true
                     }
+
                     is Key.Escape if !modifiers.ctrl -> {
                         goBack = true
                         return@read true
