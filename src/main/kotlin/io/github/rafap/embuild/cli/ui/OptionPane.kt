@@ -194,6 +194,14 @@ class OptionPane<T>(
                 .show()
                 .errorIfNull("Operation cancelled by user.")
 
+        fun <T> Terminal.chooseOrNull(
+            title: String,
+            options: List<T>,
+            initialIndex: Int = 0,
+            label: (T) -> String = { it.toString() },
+        ): T? =
+            OptionPane(this, title, options.map { label(it) to it }, initialIndex).show()
+
         /** Yes/no question. Press `y` or `n` (or use the arrows and Enter). */
         fun Terminal.askYesNo(message: String, default: Boolean = true): Boolean =
             OptionPane(
@@ -205,4 +213,3 @@ class OptionPane<T>(
             ).show().errorIfNull("Operation cancelled by user.")
     }
 }
-

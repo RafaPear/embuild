@@ -3,8 +3,10 @@ package io.github.rafap.embuild.cli
 import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import io.github.rafap.embuild.Project
+import io.github.rafap.embuild.core.Embuild
+import io.github.rafap.embuild.core.Project
 import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
+import io.github.rafap.embuild.cli.ui.OptionPane.Companion.askYesNo
 import io.github.rafap.embuild.cli.ui.OptionPane.Companion.choose
 import io.github.rafap.embuild.cli.ui.OptionPane.Companion.chooseLabeled
 import io.github.rafap.embuild.cli.ui.SelectorPane.Companion.selectMany
@@ -12,9 +14,13 @@ import io.github.rafap.embuild.cli.ui.page.UiPage
 import io.github.rafap.embuild.cli.ui.page.buildPage
 import io.github.rafap.embuild.cli.ui.textinput.TextPrompt.Companion.ask
 import io.github.rafap.embuild.module.Application
+import io.github.rafap.embuild.module.BuildModule
 import io.github.rafap.embuild.module.StaticLibrary
+import io.github.rafap.embuild.module.metadata.variables.Variables
+import jdk.internal.module.ModuleInfo
 import java.io.File
 import java.io.IOException
+import java.lang.classfile.Attributes.module
 
 class Module : FCliktCommand() {
 
@@ -27,14 +33,16 @@ class Module : FCliktCommand() {
     ).flag()
 
     override fun run() {
-        requireProjectExists()
         do {
-            val project = loadProject()
+            val embuild = loadEmbuild()
+            val project = embuild.project
 
             val action = terminal.chooseLabeled(
                 title = "What do you want to do?",
                 options = listOf(
                     "Add a module" to { add(project) },
+                    "Add an existing directory as a module" to { addFromExisting(project) },
+                    "Duplicate a module" to { duplicate(project) },
                     "Remove a module" to { remove(project) },
                     "Edit a module" to { edit(project) },
                 ),
@@ -43,7 +51,8 @@ class Module : FCliktCommand() {
         } while (multiple)
     }
 
-    // ---------------------------------------------------------------- add
+
+    // ---------------------------------------------------------- add
 
     private data class ModuleInfo(
         val name: String = "",
@@ -51,14 +60,78 @@ class Module : FCliktCommand() {
         val dependencies: List<String> = emptyList(),
     )
 
-    fun add(project: Project) {
+    fun addFromExisting(project: Project) {
         val info = buildPage {
-            namePage(project) then compilerPage() then dependenciesPage(project) then typePage(project)
+            existingDirPage(project) then compilerPage(project) then dependenciesPage(project) then typePage(project)
         }.show<ModuleInfo>()
 
         if (info == null) {
             run() // Restart the process if the user cancelled
             return
+        }
+
+        Regen().apply {
+            regenProject(Embuild(project))
+            regenMakefiles(Embuild(project))
+        }
+
+        ok("Module `${info.name}` added from the existing directory.")
+    }
+
+    /** Resolves a user-typed module path (it may contain project variables) to a directory on disk. */
+    private fun resolveDir(project: Project, rawPath: String): File =
+        File(project.vars.expand(rawPath.trim()))
+
+    private fun moduleNameOf(path: String): String = path.trimEnd('/').substringAfterLast('/')
+
+    private fun existingDirPage(project: Project): UiPage<ModuleInfo> = UiPage { info ->
+        val path = terminal.ask(
+            "Existing directory (relative to the project root)",
+            default = info.name.ifBlank { null },
+        ) { value ->
+            val clean = value.trim().trimEnd('/')
+            val dir = resolveDir(project, clean)
+            when {
+                clean.isBlank() -> "The path cannot be empty."
+                !dir.exists() -> "`$clean` does not exist."
+                !dir.isDirectory -> "`$clean` is not a directory."
+                project.getModule(moduleNameOf(clean)) != null ->
+                    "A module named `${moduleNameOf(clean)}` already exists."
+                else -> null
+            }
+        }.trim().trimEnd('/')
+
+        // Regenerating would overwrite an existing Makefile, so ask first.
+        if (File(resolveDir(project, path), "Makefile").exists()) {
+            val proceed = terminal.askYesNo("`$path` already has a Makefile. Embuild will overwrite it when generating. Continue?")
+            if (!proceed) throw CancelledException()
+        }
+
+        info.copy(name = path)
+    }
+
+    /** Heuristic: a directory with `int main(` in some .c file is probably an application. */
+    private fun looksLikeApplication(dir: File): Boolean {
+        if (!dir.isDirectory) return false
+        val mainRegex = Regex("""\bint\s+main\s*\(""")
+        return dir.walkTopDown()
+            .filter { it.isFile && it.extension == "c" }
+            .any { runCatching { mainRegex.containsMatchIn(it.readText()) }.getOrDefault(false) }
+    }
+
+    fun add(project: Project) {
+        val info = buildPage {
+            namePage(project) then compilerPage(project) then dependenciesPage(project) then typePage(project)
+        }.show<ModuleInfo>()
+
+        if (info == null) {
+            run() // Restart the process if the user cancelled
+            return
+        }
+
+        Regen().apply {
+            regenProject(Embuild(project))
+            regenMakefiles(Embuild(project))
         }
 
         ok("Module `${info.name}` added.")
@@ -76,16 +149,22 @@ class Module : FCliktCommand() {
         info.copy(name = name)
     }
 
-    private fun compilerPage(): UiPage<ModuleInfo> = UiPage { info ->
+    private fun compilerPage(project: Project): UiPage<ModuleInfo> = UiPage { info ->
         val compilers = terminal.loading("Searching for available compilers...") { getAvailableCompilers() }
 
         val cc = if (compilers.isEmpty()) {
             warn("No compilers found in PATH.")
             terminal.ask("C compiler", default = "gcc")
         } else {
-            terminal.choose("C compiler", compilers)
+            terminal.choose(
+                "C compiler",
+                compilers.map { compiler ->
+                    if (project.configuredCompiler() == compiler) "$compiler (project default)" else compiler
+                },
+            ).substringBefore(" (project default)")
         }
-        info.copy(cc = cc)
+        project.setVariable("CC", cc)
+        info.copy(cc = "\${CC}")
     }
 
     private fun dependenciesPage(project: Project): UiPage<ModuleInfo> = UiPage { info ->
@@ -105,12 +184,16 @@ class Module : FCliktCommand() {
     private fun typePage(project: Project): UiPage<ModuleInfo> = UiPage { info ->
         val (moduleName, cc, deps) = info
 
+        val library: Pair<String, () -> BuildModule> =
+            "Static library" to { StaticLibrary(moduleName, cc, internalDependencies = deps) }
+        val application: Pair<String, () -> BuildModule> =
+            "Application" to { Application(moduleName, cc, internalDependencies = deps) }
+
+        val isApp = looksLikeApplication(resolveDir(project, moduleName))
+
         val module = terminal.chooseLabeled(
-            title = "Module type",
-            options = listOf(
-                "Static library" to { StaticLibrary(moduleName, cc, dependencies = deps) },
-                "Application" to { Application(moduleName, cc, dependencies = deps) },
-            ),
+            title = if (isApp) "Module type (found a `main`, looks like an application)" else "Module type",
+            options = if (isApp) listOf(application, library) else listOf(library, application),
         )
 
         save(project, "Could not add module `$moduleName`.") {
@@ -135,6 +218,82 @@ class Module : FCliktCommand() {
             .toList()
     }
 
+    // ------------------------------------------------------------- duplicate
+    // ---------------------------------------------------------- duplicate
+
+    fun duplicate(project: Project) {
+        try {
+            val sourceName = terminal.choose(
+                title = "Duplicate which module?",
+                options = requireModuleNames(project),
+            )
+            val source = project.getModule(sourceName)
+                ?: error("Module `$sourceName` does not exist in this project.")
+
+            val parent = source.path.trimEnd('/').substringBeforeLast('/', "")
+            fun pathOf(name: String) = if (parent.isEmpty()) name else "$parent/$name"
+
+            val newName = terminal.ask(
+                "New module name",
+                default = "${source.name}-copy",
+            ) { value ->
+                val v = value.trim()
+                when {
+                    v.isBlank() -> "The name cannot be empty."
+                    '/' in v || '\\' in v -> "The name cannot contain slashes."
+                    project.getModule(v) != null -> "A module named `$v` already exists."
+                    File(pathOf(v)).exists() -> "`${pathOf(v)}` already exists on disk."
+                    else -> null
+                }
+            }.trim()
+
+            val copyFiles = terminal.choose(
+                "Also copy the module's files? (Makefile and build dir are skipped)",
+                listOf("Yes", "No"),
+            ) == "Yes"
+
+            val newPath = pathOf(newName)
+            val duplicated: BuildModule = when (source) {
+                is StaticLibrary -> source.copy(internalPath = newPath)
+                is Application -> source.copy(internalPath = newPath)
+            }
+            // `userVariables` lives in the class body, so `copy()` does not carry it over.
+            duplicated.userVariables = source.userVariables?.let { Variables("user variables") + it }
+
+            save(project, "Could not duplicate module `${source.name}`.") {
+                project.addModule(duplicated)
+                project.fillModuleVariables() // the new module must inherit the project variables
+            }
+
+            if (copyFiles) {
+                try {
+                    copyModuleFiles(source, duplicated)
+                } catch (e: IOException) {
+                    error("Module added, but copying its files failed: ${e.message}")
+                }
+            }
+
+            Regen().apply {
+                regenProject(Embuild(project))
+                regenMakefiles(Embuild(project))
+            }
+
+            ok("Module `${source.name}` duplicated as `$newName`.")
+        } catch (_: CancelledException) {
+            // User cancelled: go back without changes.
+        }
+    }
+
+    private fun copyModuleFiles(source: BuildModule, target: BuildModule) {
+        val from = File(source.path)
+        val to = File(target.path).also { it.mkdirs() }
+        val buildDir = source.getModulePaths().getRelativeBuildDir().trim('/').substringBefore('/')
+
+        from.listFiles()
+            ?.filter { it.name != "Makefile" && it.name != buildDir }
+            ?.forEach { it.copyRecursively(File(to, it.name), overwrite = false) }
+    }
+
     // ------------------------------------------------------------- remove
 
     fun remove(project: Project) {
@@ -151,7 +310,6 @@ class Module : FCliktCommand() {
     }
 
     // --------------------------------------------------------------- edit
-
 
     private data class EditInfo(
         val name: String = "",
@@ -176,17 +334,18 @@ class Module : FCliktCommand() {
 
         val updated = when (module) {
             is StaticLibrary -> module.copy(
-                cc = edited.cc,
-                cflags = edited.cflags,
-                dependencies = edited.dependencies,
+                internalCc = edited.cc,
+                internalCflags = edited.cflags,
+                internalDependencies = edited.dependencies,
             )
 
             is Application -> module.copy(
-                cc = edited.cc,
-                cflags = edited.cflags,
-                dependencies = edited.dependencies,
+                internalCc = edited.cc,
+                internalCflags = edited.cflags,
+                internalDependencies = edited.dependencies,
             )
         }
+        updated.userVariables = module.userVariables?.let { Variables("user variables") + it }
 
         save(project, "Could not edit module `${edited.name}`.") {
             project.replaceModule(updated)

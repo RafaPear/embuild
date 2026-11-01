@@ -8,31 +8,48 @@ import com.github.ajalt.mordant.rendering.TextStyles.dim
 import com.github.ajalt.mordant.table.grid
 import com.github.ajalt.mordant.widgets.Panel
 import com.github.ajalt.mordant.widgets.Text
-import io.github.rafap.embuild.Project
+import com.github.ajalt.clikt.parameters.options.option
+import io.github.rafap.embuild.core.Embuild
 import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
 import io.github.rafap.embuild.cli.ui.OptionPane.Companion.choose
+import io.github.rafap.embuild.cli.ui.EmptyState
 import io.github.rafap.embuild.module.BuildModule
 import io.github.rafap.embuild.module.metadata.MakeNamed
 import io.github.rafap.embuild.module.metadata.ModuleReferences
 
 class Targets : FCliktCommand() {
+    private val moduleName by option(
+        "--module", "-m",
+        help = "Show targets for a specific module.",
+    )
 
     override fun help(context: Context): String = """
-        Display available targets and parameters, grouped by module.
+        Display available targets and parameters for a module.
 
-        Without arguments, lists the available modules.
-        With a module name, lists its documented targets and parameters.
+        Use --module to select a module non-interactively; without it, a module is selected interactively.
     """.trimIndent()
 
     override fun run() {
-        val project = loadProject()
-        val module = selectModule(project)
-        printMetadata(module, project)
+        val embuild = loadEmbuild()
+        val module = selectModule(embuild, moduleName)
+        printMetadata(module, embuild)
     }
 
-    private fun selectModule(project: Project): BuildModule {
-        val modules = terminal.loading("Loading modules...") { project.getModules() }
-        if (modules.isEmpty()) error("No modules found in this project.")
+    private fun selectModule(embuild: Embuild, requestedName: String?): BuildModule {
+        val modules = terminal.loading("Loading modules...") { embuild.modules }
+        if (modules.isEmpty()) {
+            EmptyState.show(
+                terminal,
+                "No modules",
+                "This project does not contain any build modules.",
+                "embuild module",
+            )
+            error("Cannot select a module from an empty project.")
+        }
+        requestedName?.let { name ->
+            return modules.find { it.name == name }
+                ?: error("Module `$name` not found in this project.")
+        }
 
         return terminal.choose(
             title = "Select a module",
@@ -40,9 +57,9 @@ class Targets : FCliktCommand() {
         ) { it.name }
     }
 
-    private fun printMetadata(module: BuildModule, project: Project) {
+    private fun printMetadata(module: BuildModule, embuild: Embuild) {
         val metadata = terminal.loading("Loading modules...") {
-            val known = project.getModules().map { it.path }.toSet()
+            val known = embuild.modules.map { it.name }.toSet()
             module.getMetadata(known)
         }
 

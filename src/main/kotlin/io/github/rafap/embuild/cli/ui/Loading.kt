@@ -61,6 +61,9 @@ class Loading<T>(
                 animation.clear()
             }
             executor.shutdownNow()
+            if (!executor.awaitTermination(1, TimeUnit.SECONDS)) {
+                executor.shutdownNow()
+            }
         }
     }
 

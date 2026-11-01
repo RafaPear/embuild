@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -e
 
+# Build and install distribution
 ./gradlew installDist >/dev/null 2>&1
 
 exec ./build/install/embuild/bin/embuild "$@"

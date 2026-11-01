@@ -1,6 +1,6 @@
 package io.github.rafap.embuild.module.generator
 
-import io.github.rafap.embuild.Project
+import io.github.rafap.embuild.core.Project
 import io.github.rafap.embuild.module.StaticLibrary
 import io.github.rafap.embuild.utils.getRelativePath
 
@@ -8,6 +8,8 @@ class StaticLibraryMakefileGen(
     module: StaticLibrary,
     private val project: Project,
 ) : MakefileGen<StaticLibrary>(module) {
+    private fun variableName(dependency: StaticLibrary): String =
+        dependency.path.uppercase().replace(Regex("[^A-Z0-9_]"), "_")
 
     private val dependencies: List<StaticLibrary> by lazy {
         module.dependencies.map { dependency ->
@@ -32,7 +34,7 @@ class StaticLibraryMakefileGen(
     private fun StringBuilder.genDependencies() {
         dependencies.forEach { dependency ->
             val relativePath = getRelativePath(module.path, dependency.path)
-            addVariable("${dependency.path}_DIR", relativePath)
+            addVariable("${variableName(dependency)}_DIR", relativePath)
         }
 
         addSeparator()
@@ -40,7 +42,7 @@ class StaticLibraryMakefileGen(
 
     private fun StringBuilder.genIncludeDependencies() {
         val includes = listOf("-I$(INC_DIR)") + dependencies.map { dependency ->
-            val variable = $$"-I$($${dependency.path.uppercase()}_DIR)"
+            val variable = $$"-I$($${variableName(dependency)}_DIR)"
             val includePath = dependency.getModulePaths().getRelativeIncDir()
 
             "$variable/$includePath"
@@ -60,7 +62,7 @@ class StaticLibraryMakefileGen(
         addSeparator()
 
         val phonyTargets = (
-                listOf("all", "clean", "build") + dependencies.map { it.path }
+                listOf("all", "clean", "build") + dependencies.map { it.path } + module.customTargets.keys
                 ).joinToString(" ")
 
         appendLine(".PHONY: $phonyTargets")
@@ -74,7 +76,7 @@ class StaticLibraryMakefileGen(
             "build",
             description = "Build the static library.",
             usage = "make build",
-            dependencies = listOf("$(DEPS)"),
+            dependencies = listOf("$(OBJECTS)"),
         )
 
         if (dependencies.isNotEmpty()) {
@@ -87,10 +89,10 @@ class StaticLibraryMakefileGen(
         dependencies.forEach { dependency ->
             addTarget(
                 dependency.path,
-                description = "Build the dependency module @${dependency.path}.",
-                usage = "make @${dependency.path}",
+                description = "Build the dependency module @${dependency.name}.",
+                usage = "make ${dependency.path}",
                 commands = listOf(
-                    $$"$(MAKE) -C $($${dependency.path.uppercase()}_DIR)",
+                    $$"$(MAKE) -C $($${variableName(dependency)}_DIR)",
                 ),
             )
         }

@@ -1,12 +1,18 @@
 package io.github.rafap.embuild.cli
 
 import com.github.ajalt.clikt.core.Context
+import com.github.ajalt.clikt.parameters.options.flag
+import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.mordant.table.grid
 import com.github.ajalt.mordant.widgets.Text
-import io.github.rafap.embuild.cli.ui.OptionPane.Companion.askYesNo
+import io.github.rafap.embuild.cli.ui.Confirmation.Companion.confirm
 import io.github.rafap.embuild.cli.ui.panel
 
 class Optimize : FCliktCommand() {
+    private val assumeYes by option(
+        "--yes", "-y",
+        help = "Skip the confirmation prompt.",
+    ).flag()
     override fun help(context: Context): String =
         """
         Optimize dependencies of the current Embuild project.
@@ -22,19 +28,12 @@ class Optimize : FCliktCommand() {
                     "It is recommended to back up your project before proceeding.",
         )
 
-        if (!terminal.askYesNo("Do you want to continue?")) cancel()
+        if (!assumeYes && !terminal.confirm("Do you want to continue?")) cancel()
         else warn("There will be dragons.")
 
-        val project = loadProject()
-
-        project.reindex()
-        project.verifyDependencies()
-
-        val removed = project.optimizeDependencies()
+        val embuild = loadEmbuild()
+        val removed = embuild.optimizeDependencies()
         displayRemovedModules(removed)
-
-        project.writeModules()
-        project.store() // Save the project state after regeneration
     }
 
     private fun displayRemovedModules(removedModules: List<String>) {

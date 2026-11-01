@@ -1,12 +1,19 @@
 package io.github.rafap.embuild.module
 
+import io.github.rafap.embuild.module.metadata.variables.StringOrListSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
 @Serializable
 data class StaticLibrary(
-    override val path: String,
-    override val cc: String,
-    override val cflags: List<String> = emptyList(),
-    override val dependencies: List<String> = emptyList(),
-) : BuildModule()
+    @SerialName("path") override val internalPath: String,
+    @SerialName("cc") override var internalCc: String,
 
+    @SerialName("cflags")
+    @Serializable(with = StringOrListSerializer::class)
+    override val internalCflags: List<String> = emptyList(),
+
+    @SerialName("dependencies")
+    @Serializable(with = StringOrListSerializer::class)
+    override val internalDependencies: List<String> = emptyList(),
+) : BuildModule()

@@ -1,5 +1,7 @@
 package io.github.rafap.embuild.module.metadata
 
+import io.github.rafap.embuild.module.metadata.variables.MakeVariable
+
 object MakeMetadataParser {
     private val DOC_LINE = Regex("""^\s*#\s*;;\s*(.*)$""")
     private val VARIABLE =

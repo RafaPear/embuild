@@ -1,6 +1,7 @@
 package io.github.rafap.embuild.module.generator
 
 import io.github.rafap.embuild.module.BuildModule
+import io.github.rafap.embuild.module.metadata.variables.MakeVariable
 
 sealed class MakefileGen<T : BuildModule>(
     protected val module: T,
@@ -11,6 +12,18 @@ sealed class MakefileGen<T : BuildModule>(
         genHeader()
         genModuleHeader()
         buildMakefile()
+        genCustomTargets()
+    }
+
+    protected fun StringBuilder.genCustomTargets() {
+        if (module.customTargets.isEmpty()) return
+        addComment("Custom targets")
+        for ((name, target) in module.customTargets) {
+            addDoc(target.description, target.usage)
+            appendLine("$name: ${target.dependencies.joinToString(" ")}")
+            target.commands.forEach { appendLine("\t${module.vars.expand(it)}") }
+            addSeparator()
+        }
     }
 
     protected fun StringBuilder.genHeader() {
@@ -55,7 +68,7 @@ sealed class MakefileGen<T : BuildModule>(
         appendLine("${name.uppercase()} ?= $defaultValue")
     }
 
-    private fun StringBuilder.addDoc(description: String? = null, usage: String? = null) {
+    protected fun StringBuilder.addDoc(description: String? = null, usage: String? = null) {
         if (description == null && usage == null) return
         addComment(";;@doc")
         description?.let { addDirective("description", it) }
@@ -68,17 +81,18 @@ sealed class MakefileGen<T : BuildModule>(
         lines.drop(1).forEach { addComment(";;$it") }
     }
 
-    protected fun StringBuilder.addVariable(name: String, value: String) {
-        if (value.isBlank()) return
+    protected fun StringBuilder.addVariable(name: String, value: String): MakeVariable {
+        if (value.isBlank()) return MakeVariable(name.uppercase(), "")
         appendLine("${name.uppercase()} := $value")
+        return MakeVariable(name.uppercase(), value)
     }
 
     protected fun StringBuilder.addVariable(
         name: String,
         values: List<String>,
         newLineAfter: Int = 2,
-    ) {
-        if (values.isEmpty()) return
+    ): MakeVariable {
+        if (values.isEmpty()) return MakeVariable(name.uppercase(), "")
         require(newLineAfter > 0) {
             "newLineAfter must be greater than zero."
         }
@@ -92,6 +106,7 @@ sealed class MakefileGen<T : BuildModule>(
         }.joinToString(" ")
 
         appendLine("${name.uppercase()} := $value")
+        return MakeVariable(name.uppercase(), value)
     }
 
     protected fun StringBuilder.addComment(comment: String = "") {

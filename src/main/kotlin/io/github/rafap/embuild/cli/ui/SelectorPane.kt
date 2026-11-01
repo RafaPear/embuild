@@ -39,7 +39,6 @@ class SelectorPane<T>(
     )
 
     init {
-        require(options.isNotEmpty()) { "options must not be empty." }
         require(preselected.all { it in options.indices }) { "preselected is out of range." }
         require(min in 0..options.size) { "min must be between 0 and ${options.size}." }
     }
@@ -71,8 +70,16 @@ class SelectorPane<T>(
         checked.sorted().map { options[it].second }
 
     override fun renderInteractive(): List<T>? {
+        if (options.isEmpty()) {
+            if (min > 0) {
+                messages.error("No options are available, but at least $min selection(s) are required.")
+            }
+            return emptyList()
+        }
+
         var state = State(cursor = 0, checked = preselected)
         var result: List<T>? = null
+        var cancelled = false
 
         val animation = terminal.animation<State> {
             render(it, "↑/↓ · Space toggle · a all · Enter · Esc")
@@ -86,15 +93,17 @@ class SelectorPane<T>(
             terminal.read { key ->
                 val modifiers = key.modifiers
 
-                when {
-                    key is Key.Cancel -> return@read true
-
-                    key is Key.Escape && !modifiers.ctrl -> {
+                when (key) {
+                    is Key.Cancel -> {
+                        cancelled = true
+                        return@read true
+                    }
+                    is Key.Escape if !modifiers.ctrl -> {
                         goBack = true
                         return@read true
                     }
 
-                    key is Key.Enter && modifiers == Modifiers() -> {
+                    is Key.Enter if modifiers == Modifiers() -> {
                         if (state.checked.size >= min) {
                             result = pick(state.checked)
                             return@read true
@@ -103,25 +112,25 @@ class SelectorPane<T>(
                         state = state.copy(error = "Select at least $min.")
                     }
 
-                    key is Key.Up && modifiers == Modifiers() ->
+                    is Key.Up if modifiers == Modifiers() ->
                         state = state.copy(
                             cursor = (state.cursor - 1 + options.size) % options.size,
                             error = null,
                         )
 
-                    key is Key.Down && modifiers == Modifiers() ->
+                    is Key.Down if modifiers == Modifiers() ->
                         state = state.copy(
                             cursor = (state.cursor + 1) % options.size,
                             error = null,
                         )
 
-                    key is Key.Home && modifiers == Modifiers() ->
+                    is Key.Home if modifiers == Modifiers() ->
                         state = state.copy(cursor = 0, error = null)
 
-                    key is Key.End && modifiers == Modifiers() ->
+                    is Key.End if modifiers == Modifiers() ->
                         state = state.copy(cursor = options.lastIndex, error = null)
 
-                    key is Key.Printable && modifiers == Modifiers() -> {
+                    is Key.Printable if modifiers == Modifiers() -> {
                         when (key.char) {
                             ' ' -> state = state.copy(
                                 checked = state.checked.toggle(state.cursor),
@@ -147,7 +156,10 @@ class SelectorPane<T>(
                                 error = null,
                             )
 
-                            'q' -> return@read true
+                            'q' -> {
+                                cancelled = true
+                                return@read true
+                            }
 
                             else -> return@read false
                         }
@@ -165,10 +177,17 @@ class SelectorPane<T>(
 
         if (goBack) throw GoBackException()
 
-        return result
+        return if (cancelled) null else result
     }
 
     override fun renderNonInteractive(): List<T>? {
+        if (options.isEmpty()) {
+            if (min > 0) {
+                messages.error("No options are available, but at least $min selection(s) are required.")
+            }
+            return emptyList()
+        }
+
         terminal.println(render(state = null, hint = "e.g. 1,3 or 2-4"))
 
         while (true) {
@@ -227,5 +246,14 @@ class SelectorPane<T>(
         ): List<T> =
             SelectorPane(this, title, options, preselected, min).show()
                 ?: Messages(this).error("Operation cancelled by user.")
+
+        fun <T> Terminal.selectManyOrNull(
+            title: String,
+            options: List<T>,
+            preselected: Set<Int> = emptySet(),
+            min: Int = 0,
+            label: (T) -> String = { it.toString() },
+        ): List<T>? =
+            SelectorPane(this, title, options.map { label(it) to it }, preselected, min).show()
     }
 }

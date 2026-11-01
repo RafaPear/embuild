@@ -3,12 +3,12 @@ package io.github.rafap.embuild.module
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class ModulePaths(val rootDir: String) {
+data class ModulePaths(private val rootDir: String) {
     init {
         require(rootDir.isNotBlank()) { "rootDir must not be blank." }
     }
 
-    private val root: String get() = rootDir.trimEnd('/') + "/"
+    val root: String get() = rootDir.trimEnd('/') + "/"
 
     // Computed getters: no backing field, so they are not serialized.
     fun getBuildDir(): String = "${root}build"
