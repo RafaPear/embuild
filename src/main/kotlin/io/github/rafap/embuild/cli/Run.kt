@@ -6,6 +6,7 @@ import com.github.ajalt.clikt.parameters.arguments.optional
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
+import com.github.ajalt.clikt.parameters.options.optionalValue
 import io.github.rafap.embuild.cli.ui.EmptyState
 import io.github.rafap.embuild.cli.ui.GoBackException
 import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
@@ -85,7 +86,7 @@ class Run : FCliktCommand() {
     private val profileName by option(
         "--profile", "-p",
         help = "Select a build profile for this invocation (skips the interactive profile prompt).",
-    )
+    ).optionalValue("current")
 
     private val feedback by lazy { Messages(terminal) }
 
@@ -134,9 +135,13 @@ class Run : FCliktCommand() {
 
     private fun applyProfile(embuild: Embuild) {
         val name = profileName ?: return
+
+        if (name == "current") return
+
         if (name !in embuild.profiles) {
             error("Profile `$name` not found. Available profiles: ${embuild.profiles.keys.joinToString(", ")}.")
         }
+
         embuild.setProfile(name)
     }
 
@@ -194,7 +199,9 @@ class Run : FCliktCommand() {
 
         val overridden = parsedDefinitions.mapTo(mutableSetOf()) { it.first }.toList()
         val arguments = buildList {
-            addAll(embuild.rootDefinitions(graph, target, applicationPath).filter { it.substringBefore('=') !in overridden })
+            addAll(
+                embuild.rootDefinitions(graph, target, applicationPath)
+                    .filter { it.substringBefore('=') !in overridden })
             addAll(definitions)
             add(target)
         }
