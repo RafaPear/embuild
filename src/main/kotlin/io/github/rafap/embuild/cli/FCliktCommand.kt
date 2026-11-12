@@ -30,11 +30,16 @@ abstract class FCliktCommand(name: String? = null) : CliktCommand(name) {
     protected fun ok(message: String) = ui.ok(message)
     protected fun alert(message: String, title: String = "WARNING") = ui.alert(message, title)
 
-    protected fun loadEmbuild(): Embuild {
-        requireProjectExists()
+    protected fun loadEmbuildAnimated(): Embuild {
         return terminal.loading("Loading project...") {
+            requireProjectExists()
             Embuild.load()
         }.errorIfNull("Failed to load the project. Make sure the project file is valid.")
+    }
+
+    protected fun loadEmbuild(): Embuild {
+        requireProjectExists()
+        return Embuild.load().errorIfNull("Failed to load the project. Make sure the project file is valid.")
     }
 
     protected fun loadProjectModules(): List<String> {

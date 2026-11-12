@@ -4,8 +4,9 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class CustomTarget(
-    val dependencies: List<String> = emptyList(),
-    val commands: List<String> = emptyList(),
+    val dependencies: List<String>? = null,
+    val commands: List<String>? = null,
     val description: String? = null,
     val usage: String? = null,
+    val phony: Boolean? = null,
 )

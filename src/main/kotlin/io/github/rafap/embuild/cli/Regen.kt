@@ -46,7 +46,7 @@ class Regen : FCliktCommand() {
     ).flag(default = false)
 
     override fun run() {
-        val embuild = loadEmbuild()
+        val embuild = loadEmbuildAnimated()
 
         if (!regenWrapper && !regenAll && !regenMakefiles && !regenProject) {
             val selected = SelectorPane(
@@ -59,11 +59,11 @@ class Regen : FCliktCommand() {
                 ?: error("Regeneration cancelled.")
 
             for (action in selected) action()
+            return
         }
 
         if (regenAll) {
             terminal.loading("Regenerating project files and local wrapper...") {
-                val embuild = loadEmbuild()
                 regenAll(embuild)
             }
             return
@@ -87,12 +87,12 @@ class Regen : FCliktCommand() {
         ok("Project configuration regenerated.")
     }
 
-    fun regenMakefiles(embuild: Embuild) {
-        info("Regenerating Makefiles...")
+    fun regenMakefiles(embuild: Embuild, silent: Boolean = false) {
+        if (!silent) info("Regenerating Makefiles...")
         embuild.ensureApplicationProfiles()
         embuild.writeMakefiles()
         embuild.store()
-        ok("Makefiles regenerated.")
+        if (!silent) ok("Makefiles regenerated.")
     }
 
     fun regenWrapper(embuild: Embuild) {

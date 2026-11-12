@@ -17,6 +17,7 @@ import io.github.rafap.embuild.core.Embuild
 import io.github.rafap.embuild.core.JsonOutput
 import io.github.rafap.embuild.module.Application
 import io.github.rafap.embuild.module.BuildModule
+import io.github.rafap.embuild.module.CustomTarget
 import io.github.rafap.embuild.module.TargetRules
 
 class Summary : FCliktCommand() {
@@ -45,7 +46,9 @@ class Summary : FCliktCommand() {
     ).multiple()
 
     override fun run() {
-        val embuild = loadEmbuild()
+        val embuild = loadEmbuildAnimated()
+        Regen().regenMakefiles(embuild, true)
+
         definitions.forEach { definition ->
             val parts = definition.split('=', limit = 2)
             require(parts.size == 2 && parts[0].isNotBlank()) {
@@ -191,12 +194,12 @@ class Summary : FCliktCommand() {
             listOf(
                 cyan(name),
                 target.description?.let(::oneLine) ?: dim("-"),
-                listOrDash(target.dependencies.toList()),
+                listOrDash(target.dependencies.orEmpty().toList()),
                 "custom",
             )
         }
         val customNames = embuild.targets().keys
-        val builtIn = TargetRules.builtInNames
+        val builtIn = TargetRules.nonOverridableNames
             .filter { it !in customNames }
             .sorted()
             .map { listOf(name(it), dim("-"), dim("-"), dim("built-in")) }
@@ -299,13 +302,18 @@ class Summary : FCliktCommand() {
             page("Targets") {
                 metadata.fold(
                     onSuccess = { m ->
+                        val targets = m.targets.associate {
+                            it.name to CustomTarget(description = it.description, usage = it.usage)
+                        } + module.customTargets.orEmpty()
+
                         table(
-                            listOf("Target", "Description", "Usage"),
-                            m.targets.map {
+                            listOf("Target", "Description", "Usage", "Phony"),
+                            targets.map { (name, it) ->
                                 listOf(
-                                    cyan(it.name),
+                                    cyan(name),
                                     it.description?.let(::oneLine) ?: dim("-"),
                                     it.usage?.let { u -> dim(oneLine(u)) } ?: dim("-"),
+                                    if (it.phony ?: true) green("yes") else red("no"),
                                 )
                             },
                             empty = "No documented targets.",

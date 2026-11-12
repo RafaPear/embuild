@@ -1,28 +1,19 @@
 package io.github.rafap.embuild.module.generator
 
-import io.github.rafap.embuild.core.project.Project
+import io.github.rafap.embuild.core.Project
 import io.github.rafap.embuild.module.Application
-import io.github.rafap.embuild.module.StaticLibrary
+import io.github.rafap.embuild.module.CustomTarget
 import io.github.rafap.embuild.utils.getRelativePath
 
 class ApplicationMakefileGen(
     module: Application,
-    private val project: Project,
-) : MakefileGen<Application>(module) {
+    project: Project,
+) : MakefileGen<Application>(module, project) {
 
-    /** Direct and transitive dependencies, resolved from the project's library graph. */
-    private val dependencies: List<StaticLibrary> by lazy {
-        project.getTransitiveDependencies(module)
-    }
     private val outputName: String
         get() = module.vars.resolve("OUTPUT")?.singleOrNull()?.ifBlank { null } ?: module.name
     private val linkerScripts: List<String>
         get() = module.ldflags.flatMap { LDFLAGS_LINKER_SCRIPT.findAll(it).map { match -> match.groupValues[1] } }
-
-    private fun variableName(dependency: StaticLibrary): String =
-        dependency.path
-            .uppercase()
-            .replace(Regex("[^A-Z0-9_]"), "_")
 
     override fun StringBuilder.buildMakefile() {
         genCompiler()
@@ -30,7 +21,7 @@ class ApplicationMakefileGen(
         genPostBuildVariables()
         genDependencies()
         genFlags()
-        genSources()
+        genVariables()
         genTargets()
     }
 
@@ -70,70 +61,37 @@ class ApplicationMakefileGen(
     }
 
     private fun StringBuilder.genDependencies() {
-        dependencies.forEachIndexed { index, dependency ->
+        transitiveDependencies.forEachIndexed { index, dependency ->
             if (index > 0) addSeparator()
 
-            val name = variableName(dependency)
+            val name = dependency.name
             val relativePath = getRelativePath(module.path, dependency.path)
             val buildDir =
-                $$"$($${name}_DIR)/" + dependency.getModulePaths().getRelativeBuildDir()
+                "${varRef("${name}_DIR")}/" + dependency.getModulePaths().getRelativeBuildDir()
 
             addVariable("${name}_DIR", relativePath)
             addVariable("${name}_BUILD_DIR", buildDir)
             // Parse-time wildcard: only used for prerequisites (relink on change).
             addVariable(
                 "${name}_OBJECTS",
-                $$"$(wildcard $($${name}_BUILD_DIR)/*.o)",
+                "$(wildcard ${varRef("${name}_BUILD_DIR")}/*.o)",
             )
         }
 
-        if (dependencies.isNotEmpty()) addSeparator()
+        if (transitiveDependencies.isNotEmpty()) addSeparator()
 
         // Prerequisites: objects that already exist when make starts.
         addVariable(
             "DEPENDENCY_OBJECTS",
-            dependencies.joinToString(" ") { $$"$($${variableName(it)}_OBJECTS)" },
+            transitiveDependencies.joinToString(" ") { varRef("${it.name}_OBJECTS") },
         )
         // Link inputs: shell globs, expanded when the recipe runs, i.e. after
         // the dependencies were built (a parse-time wildcard would be empty
         // on a clean build).
         addVariable(
             "DEPENDENCY_OBJECT_GLOBS",
-            dependencies.joinToString(" ") { $$"$($${variableName(it)}_BUILD_DIR)/*.o" },
+            transitiveDependencies.joinToString(" ") { "${varRef("${it.name}_BUILD_DIR")}/*.o" },
         )
-        addSeparator()
-    }
-
-    private fun StringBuilder.genFlags() {
-        val includes = listOf("-I$(INC_DIR)") +
-                dependencies.map { dependency ->
-                    val name = variableName(dependency)
-                    val includePath = dependency.getModulePaths().getRelativeIncDir()
-
-                    $$"-I$($${name}_DIR)/$$includePath"
-                }
-
-        addVariable("CPPFLAGS", includes, newLineAfter = 1)
-
-    }
-
-    private fun StringBuilder.genSources() {
-        addVariable("SOURCES", "$(wildcard $(SRC_DIR)/*.c)")
-        addVariable(
-            "OBJECTS",
-            "$(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(SOURCES))",
-        )
-        addVariable("DEPS", "$(OBJECTS:.o=.d)")
-        addSeparator()
-
-        val phonyTargets = buildList {
-            addAll(listOf("all", "build", "clean"))
-            this@ApplicationMakefileGen.dependencies.mapTo(this) { it.path }
-            addAll(this@ApplicationMakefileGen.module.customTargets.orEmpty().keys)
-        }.joinToString(" ")
-
-        appendLine(".DEFAULT_GOAL := all")
-        appendLine(".PHONY: $phonyTargets")
         addSeparator()
     }
 
@@ -143,23 +101,25 @@ class ApplicationMakefileGen(
             dependencies = listOf("$(TARGET)"),
         )
 
-        addTarget(
-            "build",
+        val buildTarget = module.customTargets?.get("build") + CustomTarget(
             description = "Build the application.",
             usage = "make build",
             dependencies = listOf("$(TARGET)"),
         )
 
-        // Build dependencies before compiling and linking the application.
-        dependencies.forEach { dependency ->
-            val name = variableName(dependency)
+        addTarget("build", buildTarget)
 
+        // Build dependencies before compiling and linking the application. Only the direct
+        // ones: each builds its own, so nothing is compiled twice. Linking still uses the
+        // objects of all transitive dependencies.
+        dependencies.forEach { dependency ->
             addTarget(
                 dependency.path,
                 description = "Build dependency module '${dependency.path}'.",
                 usage = "make ${dependency.path}",
-                commands = listOf(
-                    $$"$(MAKE) -C $($${name}_DIR)",
+                commands = subMakeRecipes(
+                    "Building dependency ${dependency.name}...",
+                    varRef("${dependency.name}_DIR"),
                 ),
             )
         }
@@ -196,6 +156,7 @@ class ApplicationMakefileGen(
                 addAll(orderOnly)
             },
             listOf(
+                infoRecipe("Linking $(TARGET)..."),
                 "mkdir -p $(@D)",
                 "$(CC) $(LDFLAGS) $(OBJECTS) " +
                         "$(DEPENDENCY_OBJECT_GLOBS) -o $@",
@@ -205,20 +166,13 @@ class ApplicationMakefileGen(
         appendLine("-include $(DEPS)")
         addSeparator()
 
-        addTarget(
-            "clean",
-            description = "Remove generated build artifacts.",
+        val cleanTarget = module.customTargets?.get("clean") + CustomTarget(
+            description = "Remove generated build artifacts [overridable].",
             usage = "make clean",
             commands = listOf("rm -rf $(BUILD_DIR)"),
         )
-    }
 
-    private fun dependencyNotFoundError(dependency: String): Nothing {
-        error(
-            "Dependency module '$dependency' not found " +
-                    "in project '${project.name}' " +
-                    "for module '${module.path}'.",
-        )
+        addTarget("clean", cleanTarget)
     }
 
     companion object {

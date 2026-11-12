@@ -1,6 +1,6 @@
 package io.github.rafap.embuild.core.files
 
-import io.github.rafap.embuild.core.project.Project
+import io.github.rafap.embuild.core.Project
 import java.nio.file.Files
 
 /** Writes or verifies the files declared in the project configuration. */

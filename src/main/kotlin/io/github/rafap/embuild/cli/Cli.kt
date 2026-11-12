@@ -4,7 +4,7 @@ import com.github.ajalt.clikt.core.Context
 import com.github.ajalt.clikt.parameters.options.check
 import com.github.ajalt.clikt.parameters.options.flag
 import com.github.ajalt.clikt.parameters.options.option
-import io.github.rafap.embuild.core.project.Project
+import io.github.rafap.embuild.core.Project
 import io.github.rafap.embuild.debugMode
 import java.nio.file.Path
 

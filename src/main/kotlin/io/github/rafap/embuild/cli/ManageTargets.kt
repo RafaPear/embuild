@@ -27,7 +27,7 @@ class ManageTargets : FCliktCommand(name = "target") {
     """.trimIndent()
 
     override fun run() {
-        val embuild = loadEmbuild()
+        val embuild = loadEmbuildAnimated()
         if (addName != null || removeName != null) {
             when {
                 addName != null -> {
@@ -118,8 +118,8 @@ class ManageTargets : FCliktCommand(name = "target") {
         when {
             value.isBlank() -> "Target name cannot be empty."
             !TargetRules.isValidName(value) -> "Use letters, numbers, '.', '_' or '-'."
-            TargetRules.isBuiltIn(value) -> "That target name is reserved."
-            value in existing -> "That target already exists."
+            !TargetRules.isOverridable(value) -> "Target name '$value' is reserved."
+            value in existing -> "Target name '$value' already exists."
             else -> null
         }
     }

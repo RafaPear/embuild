@@ -1,6 +1,7 @@
 package io.github.rafap.embuild.cli
 
 import com.github.ajalt.clikt.core.Context
+import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
 
 class Check : FCliktCommand() {
 
@@ -16,7 +17,9 @@ class Check : FCliktCommand() {
     """.trimIndent()
 
     override fun run() {
-        loadEmbuild().check()
+        terminal.loading("Checking project configuration...") {
+            loadEmbuild().check()
+        }
         ok("Project configuration is valid.")
     }
 }

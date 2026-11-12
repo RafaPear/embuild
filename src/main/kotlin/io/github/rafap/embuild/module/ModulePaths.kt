@@ -20,4 +20,26 @@ data class ModulePaths(private val rootDir: String) {
     fun getMakefilePath(): String = "${root}Makefile"
     fun getRelativeMakefilePath(): String = "Makefile"
 
+    // Returns the relative path needed to reach the project root from this module's rootDir.
+    fun getRelativeToProject(): String {
+        val segments = mutableListOf<String>()
+
+        for (segment in rootDir.split('/', '\\')) {
+            when (segment) {
+                "", "." -> Unit
+                ".." -> {
+                    require(segments.isNotEmpty()) {
+                        "Module root cannot escape the project root."
+                    }
+                    segments.removeAt(segments.lastIndex)
+                }
+
+                else -> segments.add(segment)
+            }
+        }
+
+        return List(segments.size) { ".." }
+            .joinToString("/")
+            .ifEmpty { "." }
+    }
 }

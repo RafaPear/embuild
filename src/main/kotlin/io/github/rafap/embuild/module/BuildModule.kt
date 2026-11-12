@@ -64,6 +64,7 @@ sealed class BuildModule {
             this["BUILD_DIR"] = paths.getRelativeBuildDir()
             this["SRC_DIR"] = paths.getRelativeSrcDir()
             this["INC_DIR"] = paths.getRelativeIncDir()
+            this["PROJECT_ROOT"] = paths.getRelativeToProject()
         }
     }
 
@@ -84,8 +85,52 @@ sealed class BuildModule {
     val dependencies: List<String>
         get() = internalDependencies.flatMap { splitWords(vars.expand(it)) }
 
-    private fun splitWords(text: String): List<String> =
-        text.split(Regex("\\s+")).filter(String::isNotEmpty)
+    private fun splitWords(text: String): List<String> {
+        val words = mutableListOf<String>()
+        val current = StringBuilder()
+        var depth = 0        // parênteses abertos
+        var quote: Char? = null
+
+        fun flush() {
+            if (current.isNotEmpty()) {
+                words += current.toString()
+                current.clear()
+            }
+        }
+
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            when {
+                quote != null -> {
+                    current.append(c)
+                    if (c == '\\' && quote == '"' && i + 1 < text.length) {
+                        current.append(text[++i])   // carácter escapado dentro de "..."
+                    } else if (c == quote) {
+                        quote = null
+                    }
+                }
+
+                c == '\'' || c == '"' -> {
+                    quote = c; current.append(c)
+                }
+
+                c == '(' -> {
+                    depth++; current.append(c)
+                }
+
+                c == ')' -> {
+                    if (depth > 0) depth--; current.append(c)
+                }
+
+                c.isWhitespace() && depth == 0 -> flush()
+                else -> current.append(c)
+            }
+            i++
+        }
+        flush()
+        return words
+    }
 
     fun addVariable(key: String, value: String) {
         val variables = userVariables ?: emptyUserVars()

@@ -1,6 +1,6 @@
 package io.github.rafap.embuild.core.cmds
 
-import io.github.rafap.embuild.core.project.Project
+import io.github.rafap.embuild.core.Project
 import io.github.rafap.embuild.utils.getRelativePath
 import java.nio.file.Files
 import java.nio.file.Path

@@ -1,6 +1,6 @@
 package io.github.rafap.embuild.core.doxygen
 
-import io.github.rafap.embuild.core.project.Project
+import io.github.rafap.embuild.core.Project
 import java.nio.file.Files
 
 /** Writes the project `Doxyfile` from the `[doxygen]` configuration. */

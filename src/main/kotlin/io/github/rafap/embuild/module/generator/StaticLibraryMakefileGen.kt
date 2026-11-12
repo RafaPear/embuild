@@ -1,24 +1,19 @@
 package io.github.rafap.embuild.module.generator
 
-import io.github.rafap.embuild.core.project.Project
+import io.github.rafap.embuild.core.Project
+import io.github.rafap.embuild.module.CustomTarget
 import io.github.rafap.embuild.module.StaticLibrary
 import io.github.rafap.embuild.utils.getRelativePath
 
 class StaticLibraryMakefileGen(
     module: StaticLibrary,
-    private val project: Project,
-) : MakefileGen<StaticLibrary>(module) {
-    private fun variableName(dependency: StaticLibrary): String =
-        dependency.path.uppercase().replace(Regex("[^A-Z0-9_]"), "_")
-
-    private val dependencies: List<StaticLibrary> by lazy {
-        project.getTransitiveDependencies(module)
-    }
+    project: Project,
+) : MakefileGen<StaticLibrary>(module, project) {
 
     override fun StringBuilder.buildMakefile() {
         genCompiler()
         genDependencies()
-        genIncludeDependencies()
+        genFlags()
         genVariables()
         genTargets()
     }
@@ -30,60 +25,34 @@ class StaticLibraryMakefileGen(
     }
 
     private fun StringBuilder.genDependencies() {
-        dependencies.forEach { dependency ->
+        transitiveDependencies.forEach { dependency ->
             val relativePath = getRelativePath(module.path, dependency.path)
-            addVariable("${variableName(dependency)}_DIR", relativePath)
+            addVariable("${dependency.name}_DIR", relativePath)
         }
 
-        addSeparator()
-    }
-
-    private fun StringBuilder.genIncludeDependencies() {
-        val includes = listOf("-I$(INC_DIR)") + dependencies.map { dependency ->
-            val variable = $$"-I$($${variableName(dependency)}_DIR)"
-            val includePath = dependency.getModulePaths().getRelativeIncDir()
-
-            "$variable/$includePath"
-        }
-
-        addVariable("CPPFLAGS", includes, newLineAfter = 1)
-        addSeparator()
-    }
-
-    private fun StringBuilder.genVariables() {
-        addVariable("SOURCES", "$(wildcard $(SRC_DIR)/*.c)")
-        addVariable(
-            "OBJECTS",
-            "$(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/%.o,$(SOURCES))",
-        )
-        addVariable("DEPS", "$(OBJECTS:.o=.d)")
-        addSeparator()
-
-        val phonyTargets = buildList {
-            addAll(listOf("all", "clean", "build"))
-            this@StaticLibraryMakefileGen.dependencies.mapTo(this) { it.path }
-            addAll(this@StaticLibraryMakefileGen.module.customTargets.orEmpty().keys)
-        }.joinToString(" ")
-
-        appendLine(".PHONY: $phonyTargets")
         addSeparator()
     }
 
     private fun StringBuilder.genTargets() {
-        addTarget("all", listOf("$(OBJECTS)"))
+        // `all` goes through `build` so a custom `build` also applies when this library is
+        // built as a dependency (make -C <dir> runs the default goal, i.e. `all`).
+        addTarget("all", listOf("build"), commands = listOf("@:"))
 
-        addTarget(
-            "build",
-            description = "Build the static library.",
+        val buildTarget = module.customTargets?.get("build") + CustomTarget(
+            description = "Build the library [overridable].",
             usage = "make build",
             dependencies = listOf("$(OBJECTS)"),
         )
 
-        if (dependencies.isNotEmpty()) {
-            addTarget(
-                "$(OBJECTS)",
-                listOf("|") + dependencies.map { it.path },
-            )
+        addTarget("build", buildTarget)
+
+        // Prerequisites of a custom `build` (e.g. a `force` target, or a generator step) also
+        // apply to the objects: without that, make has no reason to recompile them.
+        // Only direct dependencies are built here; each of them builds its own.
+        val buildPrerequisites = module.customTargets?.get("build")?.dependencies.orEmpty()
+        val orderOnly = if (dependencies.isEmpty()) emptyList() else listOf("|") + dependencies.map { it.path }
+        if (buildPrerequisites.isNotEmpty() || orderOnly.isNotEmpty()) {
+            addTarget("$(OBJECTS)", buildPrerequisites + orderOnly)
         }
 
         dependencies.forEach { dependency ->
@@ -91,8 +60,9 @@ class StaticLibraryMakefileGen(
                 dependency.path,
                 description = "Build the dependency module @${dependency.name}.",
                 usage = "make ${dependency.path}",
-                commands = listOf(
-                    $$"$(MAKE) -C $($${variableName(dependency)}_DIR)",
+                commands = subMakeRecipes(
+                    "Building dependency ${dependency.name}...",
+                    varRef("${dependency.name}_DIR"),
                 ),
             )
         }
@@ -109,19 +79,12 @@ class StaticLibraryMakefileGen(
         appendLine("-include $(DEPS)")
         addSeparator()
 
-        addTarget(
-            "clean",
-            description = "Clean the build artifacts.",
+        val cleanTarget = module.customTargets?.get("clean") + CustomTarget(
+            description = "Clean the build artifacts [overridable].",
             usage = "make clean",
             commands = listOf("rm -rf $(BUILD_DIR)"),
         )
-    }
 
-    private fun dependencyNotFoundError(dependency: String): Nothing {
-        error(
-            "Dependency module '$dependency' not found " +
-                    "in project '${project.name}' " +
-                    "for module '${module.path}'.",
-        )
+        addTarget("clean", cleanTarget)
     }
 }

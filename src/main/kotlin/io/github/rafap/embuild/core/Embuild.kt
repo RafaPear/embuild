@@ -3,7 +3,6 @@ package io.github.rafap.embuild.core
 import io.github.rafap.embuild.core.cmds.CompileCommandsConfig
 import io.github.rafap.embuild.core.doxygen.DoxygenConfig
 import io.github.rafap.embuild.core.files.GeneratedFile
-import io.github.rafap.embuild.core.project.Project
 import io.github.rafap.embuild.module.BuildModule
 import io.github.rafap.embuild.module.CustomTarget
 import java.nio.file.Path

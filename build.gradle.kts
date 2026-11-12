@@ -1,3 +1,6 @@
+import sun.jvmstat.monitor.MonitoredVmUtil.mainClass
+import java.io.OutputStream
+
 plugins {
     kotlin("jvm") version "2.4.21"
     kotlin("plugin.serialization") version "2.4.21"
@@ -9,11 +12,15 @@ version = "1.0-SNAPSHOT"
 
 repositories {
     mavenCentral()
+    mavenLocal()
 }
 
 dependencies {
     implementation(kotlin("reflect"))
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+
+    // task manager
+    implementation("io.github.rafap:ktask:1.0.0")
 
     // TOML parsing
     implementation("com.akuleshov7:ktoml-core:0.7.1")

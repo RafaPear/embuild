@@ -1,7 +1,6 @@
-package io.github.rafap.embuild.core.project
+package io.github.rafap.embuild.core
 
 import com.akuleshov7.ktoml.annotations.TomlComments
-import io.github.rafap.embuild.core.BuildProfile
 import io.github.rafap.embuild.core.cmds.CompileCommandsConfig
 import io.github.rafap.embuild.core.cmds.CompileCommandsWriter
 import io.github.rafap.embuild.core.doxygen.DoxygenConfig
@@ -10,6 +9,7 @@ import io.github.rafap.embuild.core.files.GeneratedFile
 import io.github.rafap.embuild.core.files.GeneratedFilesWriter
 import io.github.rafap.embuild.module.*
 import io.github.rafap.embuild.module.generator.ApplicationMakefileGen
+import io.github.rafap.embuild.module.generator.ProjectMakefileGen
 import io.github.rafap.embuild.module.generator.StaticLibraryMakefileGen
 import io.github.rafap.embuild.module.metadata.variables.Variables
 import io.github.rafap.embuild.utils.fromTomlStr
@@ -181,11 +181,19 @@ class Project(val name: String) {
 
     private fun addApplicationProfiles(application: Application) {
         val app = application.name
-        val appProfile = BuildProfile(listOf("APP=${application.path}"))
+        val appProfile = BuildProfile(
+            listOf(
+                "APP=${application.path}", "APP_NAME=$app"
+            )
+        )
         profiles.putIfAbsent(app, appProfile)
         profiles.putIfAbsent(
             "$app-debug",
-            BuildProfile(listOf("APP=${application.path}", "OPENOCD_GDB=")),
+            BuildProfile(
+                listOf(
+                    "APP=${application.path}", "APP_NAME=$app"
+                )
+            ),
         )
     }
 
@@ -415,6 +423,9 @@ class Project(val name: String) {
     /** Run after `fillModuleVariables()`. */
     fun check() {
         reindex()
+        vars.verify(Variables.VerifyStrategy.CIRCULAR)
+        //vars.verify()
+        vars.checkIllegalNames()
         for (module in getModules()) {
             module.check()
             verifyModuleFiles(module)
@@ -497,27 +508,23 @@ class Project(val name: String) {
 
     private fun verifyTargets() {
         val projectTargets = targets.orEmpty()
-        require(projectTargets.keys.none { it in TargetRules.builtInNames }) {
+        require(projectTargets.keys.none { it in TargetRules.nonOverridableNames }) {
             "Project targets cannot override built-in targets."
         }
         for ((name, target) in projectTargets) {
             TargetRules.validateName(name)
-            require(target.commands.isNotEmpty()) { "Target `$name` must define at least one command." }
-            target.dependencies.forEach {
+            target.dependencies?.forEach {
                 TargetRules.validateName(it.substringAfterLast(':'))
             }
         }
         verifyTargetCycles(projectTargets)
         for (module in getModules()) {
-            require(module.customTargets.orEmpty().keys.none { it in TargetRules.builtInNames }) {
+            require(module.customTargets.orEmpty().keys.none { it in TargetRules.nonOverridableNames }) {
                 "Module `${module.name}` target cannot override a built-in target."
             }
             for ((name, target) in module.customTargets.orEmpty()) {
                 TargetRules.validateName(name)
-                require(target.commands.isNotEmpty()) {
-                    "Target `$name` in module `${module.name}` must define at least one command."
-                }
-                target.dependencies.forEach(TargetRules::validateName)
+                target.dependencies?.forEach(TargetRules::validateName)
             }
             verifyTargetCycles(module.customTargets.orEmpty())
         }
@@ -584,7 +591,8 @@ class Project(val name: String) {
         GeneratedFilesWriter.write(this)
         DoxygenWriter.write(this)
         CompileCommandsWriter.write(this)
-        ProjectMakefileWriter.write(this)
+
+        Files.writeString(root.resolve("Makefile"), ProjectMakefileGen(this).generateMakefile())
     }
 
     private fun writeModuleFiles(module: BuildModule, moduleRoot: Path) {

@@ -13,7 +13,7 @@ import io.github.rafap.embuild.cli.ui.page.UiPage
 import io.github.rafap.embuild.cli.ui.page.buildPage
 import io.github.rafap.embuild.cli.ui.textinput.TextPrompt.Companion.ask
 import io.github.rafap.embuild.core.Embuild
-import io.github.rafap.embuild.core.project.Project
+import io.github.rafap.embuild.core.Project
 import io.github.rafap.embuild.module.Application
 import io.github.rafap.embuild.module.BuildModule
 import io.github.rafap.embuild.module.StaticLibrary
@@ -50,7 +50,7 @@ class Module : FCliktCommand() {
 
     override fun run() {
         if (addPath != null || removeName != null) {
-            val embuild = loadEmbuild()
+            val embuild = loadEmbuildAnimated()
             when {
                 addPath != null -> addNonInteractive(embuild)
                 removeName != null -> {
@@ -62,7 +62,7 @@ class Module : FCliktCommand() {
             return
         }
         do {
-            val embuild = loadEmbuild()
+            val embuild = loadEmbuildAnimated()
             val project = embuild.project
 
             val action = terminal.chooseLabeled(

@@ -30,7 +30,7 @@ class Profile : FCliktCommand(name = "profile") {
     private val select by option("-s", "--select", help = "Select a profile for this invocation.")
 
     override fun run() {
-        val embuild = loadEmbuild()
+        val embuild = loadEmbuildAnimated()
         val interactiveSelection = select == null && name == null && embuild.profiles.isNotEmpty()
         val selected = select ?: if (interactiveSelection) {
             terminal.choose("Select a profile", listOf("None") + embuild.profiles.keys.toList())
@@ -52,8 +52,8 @@ class Profile : FCliktCommand(name = "profile") {
             else embuild.profiles.keys.forEach(::info)
             return
         }
-        val entries = (variables ?: terminal.ask("Variables (NAME=value pairs)"))
-            .split(Regex("\\s+")).filter(String::isNotBlank)
+        val entries =
+            (variables ?: terminal.ask("Variables (NAME=value pairs)")).split(Regex("\\s+")).filter(String::isNotBlank)
         require(entries.all { it.contains('=') }) { "Profile variables must use NAME=value syntax." }
         val profileName = name ?: cancel()
         embuild.addProfile(profileName, BuildProfile(entries))

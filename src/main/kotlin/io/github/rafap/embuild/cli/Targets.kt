@@ -44,7 +44,7 @@ class Targets : FCliktCommand() {
     """.trimIndent()
 
     override fun run() {
-        val embuild = loadEmbuild()
+        val embuild = loadEmbuildAnimated()
         if (root) {
             require(moduleName == null) { "Specify either --root or --module, not both." }
             printRootTargets(embuild)
@@ -56,10 +56,10 @@ class Targets : FCliktCommand() {
             val metadata = module.getMetadata(known, embuild.root)
             terminal.println(
                 """{"module":"${module.name}","targets":[${metadata.targets.joinToString(",") { "\"${it.name}\"" }}],"variables":[${
-                metadata.variables.joinToString(
-                    ","
-                ) { "\"${it.name}\"" }
-            }]}""")
+                    metadata.variables.joinToString(
+                        ","
+                    ) { "\"${it.name}\"" }
+                }]}""")
             return
         }
         printMetadata(module, embuild)

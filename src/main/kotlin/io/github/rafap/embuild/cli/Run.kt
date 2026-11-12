@@ -34,6 +34,11 @@ import java.nio.file.Path
  * profile. Build and deployment behavior, including debug settings, is controlled by the
  * selected profile rather than separate command-line switches.
  *
+ * Module targets receive the same variables as root targets would: project variables first,
+ * then the selected profile's variables, then explicit `-D` values (later sources win). Without
+ * this, a module Makefile that relies on a project variable (a toolchain or library path, say)
+ * would see it empty, e.g. `make -C $(SOME_PATH)` failing with "option requires an argument -- C".
+ *
  * Interactive questions are asked as a small wizard: Esc / Backspace goes back to the
  * previous question, and Esc on the first question cancels. Nothing is applied to the
  * project until every question has been answered.
@@ -85,8 +90,17 @@ class Run : FCliktCommand() {
 
     private val profileName by option(
         "--profile", "-p",
-        help = "Select a build profile for this invocation (skips the interactive profile prompt).",
+        help = """
+            Select a build profile for this invocation.
+            Use `current` or leave it blank to keep the profile already selected in the project and skip
+            the interactive prompt.
+        """.trimIndent(),
     ).optionalValue("current")
+
+    private val silent by option(
+        "--silent", "-s",
+        help = "Suppress all make output except errors.",
+    ).flag()
 
     private val feedback by lazy { Messages(terminal) }
 
@@ -101,6 +115,9 @@ class Run : FCliktCommand() {
         }
     }
 
+    /** Names of the variables overridden with `-D`. */
+    private val overriddenNames: Set<String> by lazy { parsedDefinitions.mapTo(mutableSetOf()) { it.first } }
+
     /** The target given on the command line, or the default deployment target for `--app`. */
     private val requestedTarget: String?
         get() = targetName ?: if (applicationName != null) "deploy" else null
@@ -112,9 +129,12 @@ class Run : FCliktCommand() {
     override fun run() {
         validateOptions()
 
-        val embuild = loadEmbuild()
-        applyProfile(embuild)
-        applyDefinitions(embuild)
+        val embuild = loadEmbuildAnimated()
+        terminal.loading("Preparing to run...") {
+            Regen().regenMakefiles(embuild, true)
+            applyProfile(embuild)
+            applyDefinitions(embuild)
+        }
 
         if (shouldRunRoot(embuild)) runRootFlow(embuild) else runModuleFlow(embuild)
     }
@@ -149,17 +169,26 @@ class Run : FCliktCommand() {
         parsedDefinitions.forEach { (name, value) -> embuild.setVariable(name, value) }
     }
 
+    private fun getCurrProfile(embuild: Embuild): String? {
+        return profileName?.let { if (it == "current") null else it } ?: embuild.selectedProfile
+    }
+
     // ---------------------------------------------------------------------------------------
     // Root flow
     // ---------------------------------------------------------------------------------------
 
     private fun runRootFlow(embuild: Embuild) {
-        val graph = embuild.rootGraph()
-        val availableTargets = buildSet {
-            addAll(TargetRules.builtInNames)
-            addAll(graph.names)
-            if (embuild.doxygen != null) add("docs")
-        }.sorted()
+        val graph = terminal.loading("Building root graph...") {
+            embuild.rootGraph()
+        }
+        val availableTargets = terminal.loading("Reading the root targets...") {
+            buildSet {
+                addAll(TargetRules.builtInNames) // all, build, clean: generated, so not part of the graph
+                addAll(graph.names)
+                if (embuild.doxygen != null) add("docs")
+            }.sorted()
+        }
+
         if (availableTargets.isEmpty()) {
             EmptyState.show(
                 terminal,
@@ -187,33 +216,40 @@ class Run : FCliktCommand() {
             return
         }
 
-        // Every question is answered: only now touch the project.
         val target = checkNotNull(choices.target)
-        choices.profile?.let {
-            embuild.setProfile(it)
-            applyDefinitions(embuild) // explicit -D values always win over a profile
-        }
-        val application = explicitApplication ?: choices.application
-        application?.let { embuild.setVariable("APP", it.path) }
-        val applicationPath = application?.path ?: embuild.projectVariables.resolve("APP")?.singleOrNull()
+        val call: () -> Int =
+            terminal.loading("Setting up...") {
+                // Every question is answered: only now touch the project.
+                choices.profile?.let {
+                    embuild.setProfile(it)
+                    applyDefinitions(embuild) // explicit -D values always win over a profile
+                }
+                val application = explicitApplication ?: choices.application
+                application?.let { embuild.setVariable("APP", it.path) }
+                val applicationPath = application?.path ?: embuild.projectVariables.resolve("APP")?.singleOrNull()
 
-        val overridden = parsedDefinitions.mapTo(mutableSetOf()) { it.first }.toList()
-        val arguments = buildList {
-            addAll(
-                embuild.rootDefinitions(graph, target, applicationPath)
-                    .filter { it.substringBefore('=') !in overridden })
-            addAll(definitions)
-            add(target)
-        }
+                val arguments = buildList {
+                    addAll(
+                        embuild.rootDefinitions(graph, target, applicationPath)
+                            .filter { it.substringBefore('=') !in overriddenNames })
+                    addAll(definitions)
+                    add(target)
+                }
 
-        val effectiveProfile = choices.profile ?: profileName ?: embuild.selectedProfile
-        val details = listOfNotNull(
-            application?.let { "application ${it.name}" },
-            effectiveProfile?.let { "profile $it" },
-        )
-        val suffix = if (details.isEmpty()) "" else " (${details.joinToString(", ")})"
-        info("Running root target '$target'$suffix...")
-        report(runMake(embuild.root, arguments), "Root target '$target'")
+                val effectiveProfile = choices.profile ?: getCurrProfile(embuild)
+                val details = listOfNotNull(
+                    application?.let { "application ${it.name}" },
+                    effectiveProfile?.let { "profile $it" },
+                )
+                val suffix = if (details.isEmpty()) "" else " (${details.joinToString(", ")})"
+
+                if (!silent) info("Running root target '$target'$suffix...")
+                fun run() = runMake(embuild.root, arguments)
+                ::run
+            }
+
+        val exitCode = if (silent) terminal.loading("Running...") { call() } else call()
+        report(exitCode, "Root target '$target'")
     }
 
     private fun promptRootTarget(embuild: Embuild, available: List<String>, choices: RootChoices): Boolean {
@@ -284,7 +320,7 @@ class Run : FCliktCommand() {
         choices.application = null
 
         val target = choices.target ?: return false
-        val effectiveProfile = choices.profile ?: profileName ?: embuild.selectedProfile
+        val effectiveProfile = choices.profile ?: getCurrProfile(embuild)
         val profileProvidesApplication = effectiveProfile
             ?.let { embuild.profileDefinesApp(it) } == true
         if (applicationPinned || profileProvidesApplication || !graph.mayUseApplication(target)) return false
@@ -318,8 +354,8 @@ class Run : FCliktCommand() {
         RootGraph(
             targets().mapValues { (_, target) ->
                 RootTargetInfo(
-                    dependencies = target.dependencies.map { it },
-                    commands = target.commands.map { it },
+                    dependencies = target.dependencies.orEmpty().toList(),
+                    commands = target.commands.orEmpty().toList(),
                 )
             }
         )
@@ -340,6 +376,21 @@ class Run : FCliktCommand() {
                 "$name=${effectiveVariables.resolve(name)?.joinToString(" ").orEmpty()}"
             }
             .toList()
+    }
+
+    /**
+     * Every variable a module Makefile may rely on, as `NAME=value` arguments for `make`.
+     * Sources are merged by name so each variable appears once: project variables, then the
+     * selected profile, then `-D` overrides.
+     */
+    private fun Embuild.moduleDefinitions(): List<String> {
+        val values = linkedMapOf<String, String>()
+        projectVariables.map { (name, _) -> name }.toList().forEach { name ->
+            values[name] = projectVariables.resolve(name)?.joinToString(" ").orEmpty()
+        }
+        selectedProfileVariables.forEach { (name, value) -> values[name] = "$value" }
+        parsedDefinitions.forEach { (name, value) -> values[name] = value }
+        return values.map { (name, value) -> "$name=$value" }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -373,27 +424,32 @@ class Run : FCliktCommand() {
             return
         }
 
-        val module = checkNotNull(choices.module)
-        val target = choices.target
-        if (target == null) {
-            EmptyState.show(
-                terminal,
-                "No documented targets",
-                "Module `${module.name}` does not expose documented Make targets.",
-                "embuild regen",
-            )
-            return
-        }
 
-        info("Running target '$target' of module '${module.path}'...")
-        val exitCode = runMake(
-            directory = embuild.root.resolve(module.path),
-            arguments = buildList {
-                addAll(embuild.profileDefinitions())
-                addAll(this@Run.definitions)
-                add(target)
-            },
-        )
+        val module = checkNotNull(choices.module)
+
+        val target = choices.target
+        val call: (() -> Int) = terminal.loading("Setting up...") {
+            // Every question is answered: only now touch the project.
+            if (target == null) {
+                EmptyState.show(
+                    terminal,
+                    "No documented targets",
+                    "Module `${module.name}` does not expose documented Make targets.",
+                    "embuild regen",
+                )
+                return@loading null
+            }
+
+            if (!silent) info("Running target '$target' of module '${module.path}'...")
+            fun run() = runMake(
+                directory = embuild.root.resolve(module.path),
+                arguments = embuild.moduleDefinitions() + target,
+            )
+
+            ::run
+        } ?: return
+
+        val exitCode = if (silent) terminal.loading("Running...") { call() } else call()
         report(exitCode, "Target '$target' of module '${module.path}'")
     }
 
@@ -443,9 +499,6 @@ class Run : FCliktCommand() {
         return names.size > 1
     }
 
-    private fun Embuild.profileDefinitions(): List<String> =
-        selectedProfileVariables.map { (name, value) -> "$name=$value" }
-
     // ---------------------------------------------------------------------------------------
     // Helpers
     // ---------------------------------------------------------------------------------------
@@ -457,7 +510,7 @@ class Run : FCliktCommand() {
         return try {
             ProcessBuilder(command)
                 .directory(directory.toFile())
-                .inheritIO()
+                .let { if (silent) it.redirectOutput(ProcessBuilder.Redirect.DISCARD) else it.inheritIO() }
                 .start()
                 .waitFor()
         } catch (e: IOException) {

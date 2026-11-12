@@ -9,7 +9,10 @@ sealed class VariablesException(message: String) : Exception(message) {
         VariablesException("Circular reference in $name: ${cycle.joinToString(" -> ")}")
 
     class UndefinedReferenceException(override val name: String?, key: String, ref: String) :
-        VariablesException("Undefined reference in $name: '$key' references undefined variable '$ref'.")
+        VariablesException("Undefined reference in $name: **'$key'** references undefined variable '$ref'.")
+
+    class IllegalNameException(override val name: String?, key: String) :
+        VariablesException("Illegal variable name in $name: **'$key'** is a reserved name and cannot be used.")
 
     class ConflictingNamesException(
         override val name: String?,   // quem redefine

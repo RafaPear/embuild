@@ -5,7 +5,7 @@ import com.github.ajalt.clikt.parameters.arguments.argument
 import io.github.rafap.embuild.cli.ui.Loading.Companion.loading
 import io.github.rafap.embuild.cli.ui.OptionPane.Companion.askYesNo
 import io.github.rafap.embuild.core.Embuild
-import io.github.rafap.embuild.core.project.Project
+import io.github.rafap.embuild.core.Project
 
 class Init : FCliktCommand() {
 

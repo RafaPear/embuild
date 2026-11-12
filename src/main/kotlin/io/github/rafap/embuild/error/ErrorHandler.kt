@@ -2,7 +2,6 @@ package io.github.rafap.embuild.error
 
 import com.github.ajalt.mordant.terminal.Terminal
 import io.github.rafap.embuild.cli.ui.Messages
-import io.github.rafap.embuild.debugMode
 import io.github.rafap.embuild.error.ErrorCollector.Companion.globalCollector
 import kotlin.reflect.KClass
 
@@ -15,8 +14,8 @@ class ErrorHandler(
     private val handlers = mutableListOf<Pair<KClass<*>, Handler<Throwable>>>()
 
     private var fallbackHandler: Handler<Throwable> = { messages, e ->
-        messages.printError("An unexpected error occurred: ${e.message}")
-        if (debugMode) messages.debug(e.pretty())
+        messages.printError("An unexpected error occurred: $e")
+        messages.debug(e.pretty())
     }
 
     /** Registers a handler for [E] and its subclasses. The first matching handler wins. */

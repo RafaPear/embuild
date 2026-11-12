@@ -42,13 +42,21 @@ class Variables(
     /** Normalized names present in both objects. */
     fun commonNames(other: Variables): Set<String> = values.keys intersect other.values.keys
 
+    enum class VerifyStrategy(val value: UInt) {
+        CIRCULAR(1u),
+        UNDEFINED(2u),
+        ALL(CIRCULAR.value or UNDEFINED.value);
+
+        fun hasFlag(flag: VerifyStrategy): Boolean = (value and flag.value) != 0u
+    }
+
     /** Emits errors to the global collector for undefined references and cycles. */
-    fun verify(): Variables {
+    fun verify(strategy: VerifyStrategy = VerifyStrategy.ALL): Variables {
         val collector = ErrorCollector()
         val done = mutableSetOf<String>()
 
         fun check(key: String, path: List<String>) {
-            if (key in path) {
+            if (strategy.hasFlag(VerifyStrategy.CIRCULAR) && key in path) {
                 val cycle = path.dropWhile { it != key } + key
                 collector.emit(VariablesException.CircularReferenceException(name, cycle))
                 return
@@ -59,7 +67,8 @@ class Variables(
                 if (ref in values) {
                     check(ref, path + key)
                 } else {
-                    collector.emit(VariablesException.UndefinedReferenceException(name, key, ref))
+                    if (strategy.hasFlag(VerifyStrategy.UNDEFINED))
+                        collector.emit(VariablesException.UndefinedReferenceException(name, key, ref))
                 }
             }
             done += key
@@ -67,9 +76,18 @@ class Variables(
 
         values.keys.forEach { check(it, emptyList()) }
 
-        if (collector.hasErrors) {
-            globalCollector.emit(VariablesException.VerificationFailureException(name, collector))
+        if (collector.hasErrors) throw VariablesException.VerificationFailureException(name, collector)
+        return this
+    }
+
+    fun checkIllegalNames(): Variables {
+        val collector = ErrorCollector()
+        for (key in values.keys) {
+            if (key in RESERVED_VARIABLE_NAMES) {
+                collector.emit(VariablesException.IllegalNameException(name, key))
+            }
         }
+        if (collector.hasErrors) throw VariablesException.VerificationFailureException(name, collector)
         return this
     }
 
@@ -85,21 +103,40 @@ class Variables(
     }
 
     /** Value list of [key] with all `${...}` replaced, or `null` if it doesn't exist. */
-    fun resolve(key: String): List<String>? {
+    fun resolve(key: String, ignoreUnknown: Boolean = false): List<String>? {
         val k = normalize(key)
-        return values[k]?.map { expand(it, listOf(k)) }
+        return values[k]?.map { expand(it, listOf(k), ignoreUnknown = ignoreUnknown) }
     }
 
     /** Resolved value joined with spaces, handy for flags in commands. */
     fun resolveJoined(key: String): String? = resolve(key)?.joinToString(" ")
 
-    private fun expand(text: String, path: List<String>): String =
+    private fun expand(
+        text: String,
+        path: List<String>,
+        ignoreUnknown: Boolean = false,
+    ): String =
         REFERENCE.replace(text) { match ->
             val ref = normalize(match.groupValues[1])
             val raw = values[ref]
-                ?: error("`${path.lastOrNull() ?: text}` references undefined variable `$ref`")
-            check(ref !in path) { "Circular reference: ${(path + ref).joinToString(" -> ")}" }
-            raw.joinToString(" ") { expand(it, path + ref) }
+
+            if (raw == null) {
+                if (ignoreUnknown) return@replace match.value
+
+                throw VariablesException.UndefinedReferenceException(
+                    name,
+                    path.lastOrNull() ?: "null",
+                    ref
+                )
+            }
+
+            check(ref !in path) {
+                "Circular reference: ${(path + ref).joinToString(" -> ")}"
+            }
+
+            raw.joinToString(" ") {
+                expand(it, path + ref)
+            }
         }
 
     /** Replaces `${...}` in [text] using this object's variables. */
@@ -111,6 +148,23 @@ class Variables(
 
     companion object {
         private val REFERENCE = Regex("""\$\{([^}]+)}""")
+        private val RESERVED_VARIABLE_NAMES = setOf(
+            // Module paths and identity
+            "MODULE_NAME",
+            "BUILD_DIR",
+            "SRC_DIR",
+            "INC_DIR",
+            "TARGET",
+
+            // Build file collections
+            "SOURCES",
+            "OBJECTS",
+            "DEPS",
+
+            // GNU Make
+            "MAKE",
+            "MAKELEVEL",
+        )
 
         private fun referencesIn(text: String): List<String> =
             REFERENCE.findAll(text).map { normalize(it.groupValues[1]) }.toList()

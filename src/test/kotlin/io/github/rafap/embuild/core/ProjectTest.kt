@@ -1,6 +1,5 @@
 package io.github.rafap.embuild.core
 
-import io.github.rafap.embuild.core.project.Project
 import io.github.rafap.embuild.module.Application
 import io.github.rafap.embuild.utils.fromTomlStr
 import kotlin.test.Test

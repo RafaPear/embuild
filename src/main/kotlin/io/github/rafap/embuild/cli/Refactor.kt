@@ -36,7 +36,7 @@ class Refactor : FCliktCommand(name = "refactor") {
     ).flag()
 
     override fun run() {
-        val embuild = loadEmbuild()
+        val embuild = loadEmbuildAnimated()
         if (duplicates) {
             val changes = embuild.refactorDuplicateDefinitions()
             embuild.regenerate()

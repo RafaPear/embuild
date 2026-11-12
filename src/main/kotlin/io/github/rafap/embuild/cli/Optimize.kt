@@ -36,7 +36,7 @@ class Optimize : FCliktCommand() {
         if (!assumeYes && !terminal.confirm("Do you want to continue?")) cancel()
         else warn("There will be dragons.")
 
-        val embuild = loadEmbuild()
+        val embuild = loadEmbuildAnimated()
         val removed = embuild.optimizeDependencies()
         displayRemovedModules(removed)
     }

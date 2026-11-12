@@ -49,7 +49,6 @@ class Messages(private val terminal: Terminal) {
         val body: String = if (markdown) terminal.render(Markdown(message)) else terminal.render(Text(message))
 
         val content = grid {
-            padding { right = 1 }
             row {
                 cell(style(bold(label)))
                 cell(style(body))
