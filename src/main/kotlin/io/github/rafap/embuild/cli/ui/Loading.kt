@@ -25,12 +25,9 @@ class Loading<T>(
         }
 
         val future = executor.submit<T> {
-            sleep(
-                Random.nextLong(
-                    0,
-                    500
-                )
-            ) // Small delay to allow the user to see the loading animation before printing the success message
+            // Small delay to allow the user to see the loading animation before printing the success message
+            // HEHEHEHE
+            sleep(Random.nextLong(0, 250))
             action()
         }
 

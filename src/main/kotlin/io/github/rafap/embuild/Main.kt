@@ -8,7 +8,6 @@ import io.github.rafap.embuild.cli.ui.GoBackException
 import io.github.rafap.embuild.cli.ui.Messages
 import io.github.rafap.embuild.error.ErrorHandler
 import io.github.rafap.embuild.module.metadata.variables.VariablesException
-import io.github.rafap.ktask.cli.KtaskCommand
 import java.io.IOException
 import kotlin.system.exitProcess
 
@@ -40,7 +39,7 @@ fun main(args: Array<String>) {
         Cli().subcommands(
             Init(), Targets(), Regen(),
             Module(), ManageTargets(), Summary(), Optimize(),
-            Run(), Check(), Refactor(), Profile(), KtaskCommand()
+            Run(), Check(), Refactor(), Profile(), //KtaskCommand()
         ).main(args)
     }
 
