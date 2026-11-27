@@ -92,7 +92,7 @@ Run the CLI directly through Gradle:
 
 ## Project status
 
-Embuild is under active development. The Gradle project currently uses the version `1.0-SNAPSHOT`; packaged releases and compatibility guarantees should be documented when they are established.
+Embuild is under active development. The Gradle project currently uses version `0.1.0`; packaged releases and compatibility guarantees should be documented when they are established.
 
 ## License
 

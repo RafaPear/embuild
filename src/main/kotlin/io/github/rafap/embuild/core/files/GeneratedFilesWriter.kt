@@ -8,7 +8,7 @@ internal object GeneratedFilesWriter {
 
     fun write(project: Project) {
         for ((path1, _, content, executable) in project.getGeneratedFiles()) {
-            val path = project.root.resolve(project.projectVariables.expand(path1)).normalize()
+            val path = project.resolveProjectPath(path1, "Project file")
             path.parent?.let(Files::createDirectories)
             content?.let { Files.writeString(path, project.projectVariables.expand(it)) }
             require(Files.isRegularFile(path)) {

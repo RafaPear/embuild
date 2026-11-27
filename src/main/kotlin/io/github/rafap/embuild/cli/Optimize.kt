@@ -17,7 +17,7 @@ class Optimize : FCliktCommand() {
     override fun help(context: Context): String = """
     Optimize dependencies of the current **Embuild** project.
 
-    Analyze module dependencies and remove unnecessary dependencies. Updates the project configuration and regenerates the Makefiles accordingly.
+    Find static-library modules that are not reachable from any application, show the full removal list, and remove them after confirmation.
 
     This operation modifies project configuration and generated files. It also deletes the directories and contents of static-library modules that are not referenced as dependencies by another module.
 
@@ -28,37 +28,39 @@ class Optimize : FCliktCommand() {
     """.trimIndent()
 
     override fun run() {
+        val embuild = loadEmbuildAnimated()
+        val candidates = embuild.unusedDependencies()
+        if (candidates.isEmpty()) {
+            info("No unused modules were found.")
+            return
+        }
+
+        displayModules("Libraries and directories to remove", candidates)
         alert(
-            "This command will modify your project configuration and Makefiles. It will delete the directories and contents of static-library modules that are not referenced as dependencies by another module. " +
+            "This command will modify your project configuration and Makefiles. It will delete the directories and contents of the listed static-library modules. " +
                     "Check the dependency configuration and back up any files you need before proceeding.",
         )
 
         if (!assumeYes && !terminal.confirm("Do you want to continue?")) cancel()
-        else warn("There will be dragons.")
 
-        val embuild = loadEmbuildAnimated()
         val removed = embuild.optimizeDependencies()
-        displayRemovedModules(removed)
+        displayModules("Removed Modules", removed)
     }
 
-    private fun displayRemovedModules(removedModules: List<String>) {
-        if (removedModules.isEmpty()) {
-            info("No unused modules were found.")
-        } else {
-            terminal.println(
-                panel(
-                    title = Text("Removed Modules"),
-                ) {
-                    grid {
-                        padding { right = 2 }
-                        removedModules.forEach { moduleName ->
-                            row {
-                                cell(moduleName)
-                            }
+    private fun displayModules(title: String, modules: List<String>) {
+        terminal.println(
+            panel(
+                title = Text(title),
+            ) {
+                grid {
+                    padding { right = 2 }
+                    modules.forEach { moduleName ->
+                        row {
+                            cell(moduleName)
                         }
                     }
                 }
-            )
-        }
+            }
+        )
     }
 }

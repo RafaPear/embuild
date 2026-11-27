@@ -16,30 +16,31 @@ internal object CompileCommandsWriter {
             if (!Files.isDirectory(sourceDirectory)) return@flatMap emptyList()
 
             Files.walk(sourceDirectory).use { files ->
-                files.filter { it.toString().matches(Regex(""".*\.(c|cc|cpp|cxx)$""")) }
+                files.filter { it.fileName.toString().endsWith(".c") }
                     .map { source ->
                         val output = project.root.resolve(module.path)
                             .resolve(module.getModulePaths().getRelativeBuildDir())
                             .resolve("${source.fileName.toString().substringBeforeLast('.')}.o")
                         val includes = buildList {
-                            add(module.getModulePaths().getRelativeIncDir())
+                            add("-I${module.getModulePaths().getRelativeIncDir()}")
                             module.dependencies.mapNotNull(project::getModule).forEach {
                                 add(
-                                    Path.of(getRelativePath(module.path, it.path))
+                                    "-I" + Path.of(getRelativePath(module.path, it.path))
                                         .resolve(it.getModulePaths().getRelativeIncDir()).toString()
                                 )
                             }
-                        }.joinToString(" ") { "-I$it" }
-                        val compiler = if (source.toString().endsWith(".c")) module.cc else
-                            (module.vars.resolve("CXX")?.singleOrNull() ?: module.cc)
-                        val command = listOf(compiler)
-                            .plus(includes)
-                            .plus(module.cflags)
-                            .plus(listOf("-c", source.toString(), "-o", output.toString()))
-                            .joinToString(" ")
+                        }
+                        val compiler = module.cc
+                        val command = buildString {
+                            append(compiler)
+                            includes.forEach { append(' ').append(shellQuote(it)) }
+                            module.cflags.forEach { append(' ').append(it) }
+                            append(" -c ").append(shellQuote(source.toString()))
+                            append(" -o ").append(shellQuote(output.toString()))
+                        }
                         """{"directory":"${
                             jsonEscape(
-                                Path.of(module.path).toAbsolutePath().toString()
+                                project.root.resolve(module.path).toAbsolutePath().normalize().toString()
                             )
                         }","file":"${
                             jsonEscape(
@@ -50,7 +51,7 @@ internal object CompileCommandsWriter {
                     .toList()
             }
         }
-        val output = project.root.resolve(project.projectVariables.expand(config.output)).normalize()
+        val output = project.resolveProjectPath(config.output, "Compilation database output")
         output.parent?.let(Files::createDirectories)
         Files.writeString(output, entries.joinToString(prefix = "[\n", postfix = "\n]\n", separator = ",\n"))
     }
@@ -66,5 +67,10 @@ internal object CompileCommandsWriter {
                 else -> append(character)
             }
         }
+    }
+
+    private fun shellQuote(value: String): String {
+        if (value.isNotEmpty() && value.all { it.isLetterOrDigit() || it in "_@%+=:,./-" }) return value
+        return "'${value.replace("'", "'\\''")}'"
     }
 }

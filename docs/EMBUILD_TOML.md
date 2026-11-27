@@ -381,9 +381,9 @@ output = "compile_commands.json"
 | --- | --- | --- |
 | `output` | `"compile_commands.json"` | Output path, relative to the project root. Embuild expands project variables in this path and creates its parent directory if required. |
 
-The database is written during Makefile regeneration. Embuild scans each module's source directory recursively for `.c`, `.cc`, `.cpp`, and `.cxx` files. Each entry contains `directory`, `file`, and `command` fields.
+The database is written during Makefile regeneration. Embuild scans each module's `src` directory recursively for `.c` files, matching the sources compiled by the generated module Makefiles. Each entry contains `directory`, `file`, and `command` fields.
 
-For C files, the command uses the module's `cc` setting. For C++ files, it uses the `CXX` module variable when that variable resolves to a single value; otherwise it falls back to the module's `cc`. The generated command includes the module's include directory, the include directories of its direct dependencies, the module's `cflags`, and the compile output path.
+Each command uses the module's `cc` setting, the module's include directory, the include directories of its direct dependencies, its `cflags`, and the compile output path.
 
 The `[compile_commands]` section generates the JSON file; it does not create a Make target named `compile_commands`. Define a custom `[targets.compile_commands]` target separately if you want to invoke a tool such as `bear` through `embuild run`.
 

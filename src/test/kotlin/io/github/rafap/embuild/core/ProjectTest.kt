@@ -1,12 +1,20 @@
 package io.github.rafap.embuild.core
 
 import io.github.rafap.embuild.module.Application
+import io.github.rafap.embuild.module.StaticLibrary
 import io.github.rafap.embuild.utils.fromTomlStr
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import java.nio.file.Files
+import java.nio.file.Path
 
 class ProjectTest {
     @Test
@@ -21,20 +29,13 @@ class ProjectTest {
 
     @Test
     fun existingDoxyfileIsValidatedAndPreserved() {
-        val root = Files.createTempDirectory("embuild-doxyfile")
-        Files.writeString(
-            root.resolve("embuild.toml"),
-            """
-                name = "demo"
+        withProject("""
+            name = "demo"
 
-                [doxygen]
-                doxyfile = "config/Doxyfile"
-            """.trimIndent(),
-        )
-        val doxyfile = root.resolve("config/Doxyfile")
-        try {
-            Project.setSearchPath(root)
-            val project = Project.load()!!
+            [doxygen]
+            doxyfile = "config/Doxyfile"
+        """) { root, project ->
+            val doxyfile = root.resolve("config/Doxyfile")
             assertFailsWith<IllegalArgumentException> { project.check() }
 
             Files.createDirectories(doxyfile.parent)
@@ -43,11 +44,6 @@ class ProjectTest {
             project.writeModules()
 
             assertEquals("PROJECT_NAME = custom", Files.readString(doxyfile))
-        } finally {
-            Project.setSearchPath(null)
-            Files.walk(root).use { paths ->
-                paths.sorted(Comparator.reverseOrder()).forEach(Files::delete)
-            }
         }
     }
 
@@ -66,14 +62,9 @@ class ProjectTest {
         val project = Project("demo")
         project.addModule(Application("apps/demo", "\${CC}"))
 
-        assertEquals(
-            mapOf("APP" to "apps/demo"),
-            project.getProfiles().getValue("demo").asMap(),
-        )
-        assertEquals(
-            mapOf("APP" to "apps/demo", "OPENOCD_GDB" to ""),
-            project.getProfiles().getValue("demo-debug").asMap(),
-        )
+        val expected = mapOf("APP" to "apps/demo", "APP_NAME" to "demo")
+        assertEquals(expected, project.getProfiles().getValue("demo").asMap())
+        assertEquals(expected, project.getProfiles().getValue("demo-debug").asMap())
     }
 
     @Test
@@ -87,10 +78,7 @@ class ProjectTest {
         """.trimIndent().fromTomlStr()
 
         assertEquals(2, project.ensureApplicationProfiles())
-        assertEquals(
-            setOf("demo", "demo-debug"),
-            project.getProfiles().keys,
-        )
+        assertEquals(setOf("demo", "demo-debug"), project.getProfiles().keys)
         assertEquals(0, project.ensureApplicationProfiles())
     }
 
@@ -128,40 +116,36 @@ class ProjectTest {
     @Test
     fun projectRootIsDiscoveredFromChildDirectory() {
         val root = Files.createTempDirectory("embuild-root")
-        Files.writeString(root.resolve("embuild.toml"), "name = \"demo\"")
-        val child = Files.createDirectories(root.resolve("nested/child"))
+        try {
+            Files.writeString(root.resolve("embuild.toml"), "name = \"demo\"")
+            val child = Files.createDirectories(root.resolve("nested/child"))
 
-        assertEquals(root.toAbsolutePath().normalize(), Project.findRoot(child))
+            assertEquals(root.toAbsolutePath().normalize(), Project.findRoot(child))
+        } finally {
+            deleteTree(root)
+        }
     }
 
     @Test
     fun removingModuleDeletesItsDirectory() {
-        val root = Files.createTempDirectory("embuild-remove-module")
-        Files.writeString(
-            root.resolve("embuild.toml"),
-            """
-                name = "demo"
+        withProject("""
+            name = "demo"
 
-                [applications.app]
-                path = "app"
-                cc = "gcc"
+            [applications.app]
+            path = "app"
+            cc = "gcc"
 
-                [profiles.app]
-                variables = "APP=app"
+            [profiles.app]
+            variables = "APP=app"
 
-                [profiles.app-debug]
-                variables = ["APP=app", "OPENOCD_GDB="]
+            [profiles.app-debug]
+            variables = ["APP=app", "OPENOCD_GDB="]
 
-                [profiles.custom]
-                variables = "CC=clang"
-            """.trimIndent(),
-        )
-        val moduleDirectory = Files.createDirectories(root.resolve("app"))
-        Files.writeString(moduleDirectory.resolve("source.c"), "void source(void) {}")
-
-        try {
-            Project.setSearchPath(root)
-            val project = Project.load()!!
+            [profiles.custom]
+            variables = "CC=clang"
+        """) { root, project ->
+            val moduleDirectory = Files.createDirectories(root.resolve("app"))
+            Files.writeString(moduleDirectory.resolve("source.c"), "void source(void) {}")
             project.setProfile("app")
             project.removeModule("app")
 
@@ -169,70 +153,210 @@ class ProjectTest {
             assertTrue(project.getModule("app") == null)
             assertEquals(setOf("custom"), project.getProfiles().keys)
             assertEquals(null, project.selectedProfile())
+        }
+    }
+
+    @Test
+    fun referencedProjectFileMustExist() {
+        withProject("""
+            name = "demo"
+
+            [[files]]
+            path = "firmware/linker.ld"
+        """) { root, project ->
+            assertFailsWith<IllegalArgumentException> { project.check() }
+            Files.createDirectories(root.resolve("firmware"))
+            Files.writeString(root.resolve("firmware/linker.ld"), "SECTIONS {}")
+            project.check()
+        }
+    }
+
+    @Test
+    fun namedProjectFileBecomesValidatedVariable() {
+        withProject("""
+            name = "demo"
+
+            [variables]
+            LINK_FLAGS = [ "-T", "${'$'}{LINKER_SCRIPT}" ]
+
+            [[files]]
+            name = "LINKER_SCRIPT"
+            path = "firmware/linker.ld"
+        """) { root, project ->
+            assertFailsWith<IllegalArgumentException> { project.check() }
+            Files.createDirectories(root.resolve("firmware"))
+            Files.writeString(root.resolve("firmware/linker.ld"), "SECTIONS {}")
+            project.check()
+            assertEquals("firmware/linker.ld", project.projectVariables.resolveJoined("LINKER_SCRIPT"))
+        }
+    }
+
+    @Test
+    fun generatedProjectFilesCannotEscapeProjectRoot() {
+        withProject("""
+            name = "demo"
+
+            [[files]]
+            path = "../outside.txt"
+            content = "must not be written"
+        """) { _, project ->
+            assertFailsWith<IllegalArgumentException> { project.check() }
+            assertFailsWith<IllegalArgumentException> { project.writeModules() }
+        }
+    }
+
+    @Test
+    fun moduleDirectoriesCannotEscapeProjectRoot() {
+        val outside = Files.createTempDirectory("embuild-outside-module")
+        try {
+            withProject("name = \"demo\"") { _, project ->
+                project.addModule(StaticLibrary(outside.toString(), "cc"))
+
+                assertFailsWith<IllegalArgumentException> { project.check() }
+                assertFailsWith<IllegalArgumentException> { project.writeModules() }
+                assertFalse(Files.exists(outside.resolve("Makefile")))
+            }
+        } finally {
+            deleteTree(outside)
+        }
+    }
+
+    @Test
+    fun generatedModuleFilesCannotEscapeThroughSymlinks() {
+        val outside = Files.createTempDirectory("embuild-outside-module-file")
+        try {
+            withProject("""
+                name = "demo"
+
+                [applications.app]
+                path = "app"
+                cc = "cc"
+
+                [[applications.app.files]]
+                path = "external/payload.txt"
+                content = "must not be written outside the module"
+            """) { root, project ->
+                val module = Files.createDirectories(root.resolve("app"))
+                Files.createSymbolicLink(module.resolve("external"), outside)
+
+                assertFailsWith<IllegalArgumentException> { project.check() }
+                assertFailsWith<IllegalArgumentException> { project.writeModules() }
+                assertFalse(Files.exists(outside.resolve("payload.txt")))
+            }
+        } finally {
+            deleteTree(outside)
+        }
+    }
+
+    @Test
+    fun compilationDatabaseOutputCannotEscapeProjectRoot() {
+        withProject("""
+            name = "demo"
+
+            [compile_commands]
+            output = "../compile_commands.json"
+        """) { _, project ->
+            assertFailsWith<IllegalArgumentException> { project.check() }
+            assertFailsWith<IllegalArgumentException> { project.writeModules() }
+        }
+    }
+
+    @Test
+    fun generatedDoxygenOutputCannotEscapeProjectRoot() {
+        withProject("""
+            name = "demo"
+
+            [applications.app]
+            path = "app"
+            cc = "cc"
+
+            [doxygen]
+            output_dir = "../api"
+        """) { _, project ->
+            assertFailsWith<IllegalArgumentException> { project.check() }
+        }
+    }
+
+    @Test
+    fun compileCommandsUseTheModuleDirectoryAndOnlyCFiles() {
+        withProject("""
+            name = "demo"
+
+            [applications.board-a]
+            path = "apps/board a"
+            cc = "arm-none-eabi-gcc"
+
+            [compile_commands]
+            output = "compile_commands.json"
+        """) { root, project ->
+            val source = Files.createDirectories(root.resolve("apps/board a/src"))
+            Files.writeString(source.resolve("main.c"), "int main(void) { return 0; }")
+            Files.writeString(source.resolve("helper.cpp"), "int helper() { return 0; }")
+            project.fillModuleVariables()
+            project.check()
+            project.writeModules()
+
+            val entries = Json.parseToJsonElement(
+                Files.readString(root.resolve("compile_commands.json")),
+            ).jsonArray
+            assertEquals(1, entries.size)
+            val entry = entries.single().jsonObject
+            assertEquals(
+                root.resolve("apps/board a").toAbsolutePath().toString(),
+                entry.getValue("directory").jsonPrimitive.content,
+            )
+            val sourcePath = entry.getValue("file").jsonPrimitive.content
+            assertTrue(sourcePath.endsWith("main.c"))
+            assertTrue(entry.getValue("command").jsonPrimitive.content.contains("'$sourcePath'"))
+        }
+    }
+
+    @Test
+    fun optimizeDependenciesRemovesOrphanedLibraryChains() {
+        withProject("""
+            name = "demo"
+
+            [dependencies.unused]
+            path = "libs/unused"
+            cc = "cc"
+            dependencies = "helper"
+
+            [dependencies.helper]
+            path = "libs/helper"
+            cc = "cc"
+        """) { root, project ->
+            Files.createDirectories(root.resolve("libs/unused"))
+            Files.createDirectories(root.resolve("libs/helper"))
+            val candidates = project.unusedDependencies().toSet()
+            assertEquals(setOf("unused", "helper"), candidates)
+            assertTrue(Files.exists(root.resolve("libs/unused")))
+            assertTrue(Files.exists(root.resolve("libs/helper")))
+
+            val removed = project.optimizeDependencies().toSet()
+
+            assertEquals(setOf("unused", "helper"), removed)
+            assertNull(project.getModule("unused"))
+            assertNull(project.getModule("helper"))
+            assertFalse(Files.exists(root.resolve("libs/unused")))
+            assertFalse(Files.exists(root.resolve("libs/helper")))
+        }
+    }
+
+    private fun withProject(toml: String, block: (Path, Project) -> Unit) {
+        val root = Files.createTempDirectory("embuild-project-test")
+        Files.writeString(root.resolve("embuild.toml"), toml.trimIndent())
+        try {
+            Project.setSearchPath(root)
+            block(root, requireNotNull(Project.load()))
         } finally {
             Project.setSearchPath(null)
-            Files.walk(root).use { paths ->
-                paths.sorted(Comparator.reverseOrder()).forEach(Files::delete)
-            }
+            deleteTree(root)
         }
+    }
 
-        @Test
-        fun referencedProjectFileMustExist() {
-            val root = Files.createTempDirectory("embuild-referenced-file")
-            Files.writeString(
-                root.resolve("embuild.toml"),
-                """
-                    name = "demo"
-
-                    [[files]]
-                    path = "firmware/linker.ld"
-                """.trimIndent(),
-            )
-            try {
-                Project.setSearchPath(root)
-                val project = Project.load()!!
-                assertFailsWith<IllegalArgumentException> { project.check() }
-                Files.createDirectories(root.resolve("firmware"))
-                Files.writeString(root.resolve("firmware/linker.ld"), "SECTIONS {}")
-                project.check()
-            } finally {
-                Project.setSearchPath(null)
-                Files.walk(root).use { paths ->
-                    paths.sorted(Comparator.reverseOrder()).forEach(Files::delete)
-                }
-            }
-
-            @Test
-            fun namedProjectFileBecomesValidatedVariable() {
-                val root = Files.createTempDirectory("embuild-named-file")
-                Files.writeString(
-                    root.resolve("embuild.toml"),
-                    """
-                        name = "demo"
-
-                        [variables]
-                        LINK_FLAGS = [ "-T", "${'$'}{LINKER_SCRIPT}" ]
-
-                        [[files]]
-                        name = "LINKER_SCRIPT"
-                        path = "firmware/linker.ld"
-                    """.trimIndent(),
-                )
-                try {
-                    Project.setSearchPath(root)
-                    val project = Project.load()!!
-                    assertFailsWith<IllegalArgumentException> { project.check() }
-                    Files.createDirectories(root.resolve("firmware"))
-                    Files.writeString(root.resolve("firmware/linker.ld"), "SECTIONS {}")
-                    project.check()
-                    assertEquals("firmware/linker.ld", project.projectVariables.resolveJoined("LINKER_SCRIPT"))
-                } finally {
-                    Project.setSearchPath(null)
-                    Files.walk(root).use { paths ->
-                        paths.sorted(Comparator.reverseOrder()).forEach(Files::delete)
-                    }
-                }
-            }
+    private fun deleteTree(path: Path) {
+        Files.walk(path).use { paths ->
+            paths.sorted(Comparator.reverseOrder()).forEach(Files::delete)
         }
     }
 }

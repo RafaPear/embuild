@@ -18,6 +18,7 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
 
 @Serializable
@@ -386,19 +387,33 @@ class Project(val name: String) {
     }
 
     fun optimizeDependencies(): List<String> {
-        val allModules = dependencies.values + applications.values
-        val usedDependencies = mutableSetOf<String>()
+        val unusedDependencies = unusedDependencies()
+        unusedDependencies.forEach(::removeModule)
+        return unusedDependencies
+    }
 
-        for (module in allModules) {
-            usedDependencies.addAll(module.dependencies)
+    /** Returns every library unreachable from applications, without deleting any files. */
+    fun unusedDependencies(): List<String> {
+        val remaining = dependencies.keys.toMutableSet()
+        val unused = mutableListOf<String>()
+
+        while (remaining.isNotEmpty()) {
+            val usedByRemainingModules = mutableSetOf<String>()
+            applications.values.forEach { application ->
+                application.dependencies.filterTo(usedByRemainingModules) { it in remaining }
+            }
+            remaining.forEach { name ->
+                dependencies.getValue(name).dependencies
+                    .filterTo(usedByRemainingModules) { it in remaining }
+            }
+
+            val unreferenced = remaining - usedByRemainingModules
+            if (unreferenced.isEmpty()) break
+            unused += unreferenced
+            remaining.removeAll(unreferenced)
         }
 
-        val unusedDependencies = dependencies.keys - usedDependencies
-
-        for (unused in unusedDependencies) {
-            removeModule(unused)
-        }
-        return unusedDependencies.toList()
+        return unused
     }
 
     /** Rebuilds the name-keyed maps from the modules themselves, then validates dependencies. */
@@ -427,29 +442,63 @@ class Project(val name: String) {
         //vars.verify()
         vars.checkIllegalNames()
         for (module in getModules()) {
+            resolveProjectPath(module.path, "Module directory")
             module.check()
             verifyModuleFiles(module)
         }
         verifyGeneratedFiles()
         verifyDoxygenConfig()
+        verifyCompileCommandsConfig()
         verifyTargets()
+    }
+
+    /** Resolve a generated or managed path and reject lexical or symlink escapes. */
+    internal fun resolveProjectPath(path: String, description: String): Path {
+        return resolvePathInside(rootDirectory, projectVariables.expand(path), description)
+    }
+
+    private fun resolvePathInside(base: Path, path: String, description: String): Path {
+        val root = base.toAbsolutePath().normalize()
+        val resolved = root.resolve(path).toAbsolutePath().normalize()
+        require(resolved != root && resolved.startsWith(root)) {
+            "$description `$path` must be inside `$base`."
+        }
+
+        val realRoot = root.toRealPath()
+        var existing: Path? = resolved
+        while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+            existing = existing.parent
+        }
+        val realExisting = runCatching { existing?.toRealPath() }.getOrNull()
+        require(realExisting != null && realExisting.startsWith(realRoot)) {
+            "$description `$path` must resolve inside `$base`."
+        }
+        return resolved
     }
 
     private fun verifyDoxygenConfig() {
         val config = doxygen ?: return
-        val doxyfile = config.doxyfile ?: return
-        val path = rootDirectory.resolve(projectVariables.expand(doxyfile)).normalize()
-        require(path.startsWith(rootDirectory) && path != rootDirectory) {
-            "Doxyfile `$doxyfile` must be inside the project directory."
+        val doxyfile = config.doxyfile
+        if (doxyfile == null) {
+            resolveProjectPath(config.outputDirectory, "Doxygen output directory")
+            return
         }
+        val path = resolveProjectPath(doxyfile, "Doxyfile")
         require(Files.isRegularFile(path)) {
             "Referenced Doxyfile `$doxyfile` does not exist."
+        }
+    }
+
+    private fun verifyCompileCommandsConfig() {
+        compileCommands?.let { config ->
+            resolveProjectPath(config.output, "Compilation database output")
         }
     }
 
     private fun verifyGeneratedFiles() {
         val names = mutableSetOf<String>()
         generatedFiles.forEach { file ->
+            val path = resolveProjectPath(file.path, "Project file")
             file.name?.let {
                 val normalized = Variables.normalize(it)
                 require(names.add(normalized)) {
@@ -457,10 +506,6 @@ class Project(val name: String) {
                 }
             }
             if (file.content == null) {
-                val path = rootDirectory.resolve(projectVariables.expand(file.path)).normalize()
-                require(path.startsWith(rootDirectory) && path != rootDirectory) {
-                    "Project file `${file.path}` must be inside the project directory."
-                }
                 require(Files.isRegularFile(path)) {
                     "Referenced project file `${file.path}` does not exist."
                 }
@@ -492,12 +537,9 @@ class Project(val name: String) {
     }
 
     private fun verifyModuleFiles(module: BuildModule) {
-        val moduleRoot = rootDirectory.resolve(module.path).normalize()
+        val moduleRoot = resolveProjectPath(module.path, "Module directory")
         module.generatedFiles.orEmpty().forEach { file ->
-            val path = moduleRoot.resolve(module.vars.expand(file.path)).normalize()
-            require(path != moduleRoot && path.startsWith(moduleRoot)) {
-                "Module file `${file.path}` must be inside module `${module.path}`."
-            }
+            val path = resolvePathInside(moduleRoot, module.vars.expand(file.path), "Module file")
             if (file.content == null) {
                 require(Files.isRegularFile(path)) {
                     "Referenced module file `${file.path}` does not exist in `${module.path}`."
@@ -577,7 +619,7 @@ class Project(val name: String) {
 
     fun writeModules() {
         for ((module, makefileContent) in generateMakefiles()) {
-            val modulePath = rootDirectory.resolve(module.path).normalize()
+            val modulePath = resolveProjectPath(module.path, "Module directory")
 
             Files.createDirectories(modulePath)
             Files.writeString(modulePath.resolve("Makefile"), makefileContent)
@@ -597,10 +639,7 @@ class Project(val name: String) {
 
     private fun writeModuleFiles(module: BuildModule, moduleRoot: Path) {
         module.generatedFiles.orEmpty().forEach { file ->
-            val path = moduleRoot.resolve(module.vars.expand(file.path)).normalize()
-            require(path != moduleRoot && path.startsWith(moduleRoot)) {
-                "Module file `${file.path}` must be inside module `${module.path}`."
-            }
+            val path = resolvePathInside(moduleRoot, module.vars.expand(file.path), "Module file")
             path.parent?.let(Files::createDirectories)
             file.content?.let { Files.writeString(path, module.vars.expand(it)) }
             require(Files.isRegularFile(path)) {

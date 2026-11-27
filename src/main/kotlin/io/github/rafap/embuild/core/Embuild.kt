@@ -79,6 +79,7 @@ data class Embuild(val project: Project) {
     }
 
     fun refactorDuplicateDefinitions(): Map<String, Int> = project.refactorDuplicateDefinitions()
+    fun unusedDependencies(): List<String> = project.unusedDependencies()
     fun targets() = project.getTargets()
     val generatedFiles get() = project.getGeneratedFiles()
     fun addGeneratedFile(file: GeneratedFile) = project.addGeneratedFile(file)
