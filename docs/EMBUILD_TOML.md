@@ -36,7 +36,6 @@ CC = "arm-none-eabi-gcc"
 CFLAGS = [ "-mcpu=cortex-m3", "-mthumb", "-O0", "-g" ]
 LDFLAGS = "-nostartfiles -Wl,--gc-sections"
 APP = "labs/lab5"
-BUILD_DIR = "${APP}/build"
 ```
 
 Use `${NAME}` to reference another Embuild variable. References are expanded recursively. When a referenced variable contains multiple values, those values are joined with spaces at the reference position, preserving the surrounding order. This is useful for composing compiler and linker flags:
@@ -49,11 +48,26 @@ CFLAGS = [ "-mcpu=cortex-m3", "${COMMON_CFLAGS}", "-O0" ]
 
 Variable names are normalized by Embuild: names are trimmed, converted to uppercase, camel-case boundaries are separated with `_`, and other non-alphanumeric characters are replaced with `_`. Use conventional uppercase names to keep configuration easy to read.
 
-Several list-valued configuration fields accept either a single string or an array of strings. This applies to project variables, profile variables, module compiler flags and dependencies, and Doxygen list settings. When Embuild writes the TOML file, a one-element list is serialized as a string; empty and multi-element lists are serialized as arrays.
+Several list-valued configuration fields accept either a single string or an array of strings. This applies to project and module variables, profile `NAME=value` entries, module compiler flags and dependencies, application linker flags, and Doxygen list settings. When Embuild writes the TOML file, a one-element list is serialized as a string; empty and multi-element lists are serialized as arrays.
 
-Embuild provides the built-in variables `PROJECT_NAME` and `MODULE_<module-name>_PATH` to module variable expansion. For example, a module named `drivers` has the built-in path variable `MODULE_DRIVERS_PATH`.
+Embuild provides built-in variables during configuration expansion. These names do not need to be declared in `[variables]`:
 
-Undefined references and circular variable references are configuration errors. Module-specific variables should use names that do not conflict with project variables, active-profile variables, or named project files.
+| Built-in name | Available in | Value |
+| --- | --- | --- |
+| `PROJECT_NAME` | Project and module expansion | The project `name`. |
+| `MODULE_<module-name>_PATH` | Project and module expansion | The resolved path of a module, relative to the project root. The module name is derived from the final component of its path. For a module at `drivers`, the name is `drivers` and the variable is `MODULE_DRIVERS_PATH`. |
+| `MODULE_NAME` | Module expansion | The module name, derived from the final component of its resolved path. |
+| `MODULE_PATH` | Module expansion | The resolved module path. |
+| `PROJECT_ROOT` | Module expansion | The relative path from the module directory back to the project root. |
+| `BUILD_DIR` | Module expansion | The module build directory, normally `build`. |
+| `SRC_DIR` | Module expansion | The module source directory, normally `src`. |
+| `INC_DIR` | Module expansion | The module include directory, normally `inc`. |
+
+These Embuild built-ins are available when Embuild expands `${NAME}` in paths, module settings, generated file paths and contents, and tool configuration. The module-scoped `BUILD_DIR`, `SRC_DIR`, and `INC_DIR` values are also emitted as Make variables in each module Makefile. The other built-ins are for Embuild-time expansion and are not automatically passed as variables to GNU Make.
+
+Circular variable references are rejected during project validation. Undefined references are reported when Embuild verifies or expands the affected module or setting. Module variables are added to the module's expansion scope, but conflicting names from project variables, profiles, or named project files are rejected. Names reserved for Embuild or Make internals are also rejected.
+
+<a id="variables-and-make"></a>
 
 ### Make variables versus Embuild variables
 
@@ -68,6 +82,55 @@ A command can override a project variable for one execution with `-D NAME=value`
 ```
 
 The override is temporary and does not rewrite `embuild.toml`.
+
+### Variables included in generated Makefiles
+
+The generated project-root Makefile contains the resolved user-defined project variables from `[variables]`, the persistently active profile, and named project files. Embuild's built-in expansion variables are not automatically emitted as Make variables. A module Makefile contains variables used for its compiler, flags, paths, sources, objects, dependencies, and custom targets. It does not copy every project variable into the module Makefile; `embuild run` supplies project values on the Make command line as described below. Module-specific variables are available to Embuild expansion and to generated commands after `${...}` expansion; they are not all emitted as standalone Make assignments.
+
+| Generated Make variable | Scope | Meaning |
+| --- | --- | --- |
+| `CC` | Module | The module's resolved C compiler command. |
+| `CFLAGS` | Module | The module's resolved compiler flags. |
+| `CPPFLAGS` | Module | Generated `-I` include options: the module's `inc` directory and the `inc` directories of its direct library dependencies. |
+| `MODULE_NAME` | Module | The module path, as written into the generated Makefile. This Make variable differs from the Embuild expansion built-in of the same name, which is the module's name (the path's final component). |
+| `BUILD_DIR`, `SRC_DIR`, `INC_DIR` | Module | The module's build, source, and include directories; conventionally `build`, `src`, and `inc`. |
+| `SOURCES`, `OBJECTS`, `DEPS` | Module | Source files found in `src`, their object paths in `build`, and generated dependency-file paths. The generated Makefiles compile `.c` files. |
+| `LDFLAGS`, `TARGET` | Application | The application's linker flags and output executable path. `TARGET` is normally `build/<application-name>`; the `OUTPUT` module variable can change the filename. |
+| `<dependency>_DIR` | Module | A relative path to each direct or transitive static-library dependency. Application Makefiles also define `<dependency>_BUILD_DIR`, `<dependency>_OBJECTS`, `DEPENDENCY_OBJECTS`, and `DEPENDENCY_OBJECT_GLOBS` for linking. |
+| Project variables such as `APP`, `CC`, or `OPENOCD` | Project root | Resolved project/profile/file variables used by root recipes and custom targets. |
+
+Some names are generated or reserved by Embuild and should not be declared as user variables: `MODULE_NAME`, `BUILD_DIR`, `SRC_DIR`, `INC_DIR`, `TARGET`, `SOURCES`, `OBJECTS`, `DEPS`, `MAKE`, and `MAKELEVEL`. GNU Make also provides its own automatic variables, such as `$@` (the current target) and `$<` (the first prerequisite), inside recipes.
+
+### What `embuild run` passes to GNU Make
+
+Embuild invokes the `make` executable with the chosen target and variable assignments. For a project-root target, it passes the project variables referenced by that target and its prerequisite commands, and includes `APP` when the selected project configuration provides it. For a module target, it passes all project variables, the selected profile variables, and explicit `-D` definitions. Values are passed as `NAME=value` arguments, so a value on the command line takes precedence over an assignment in the generated Makefile. For a root target, a one-invocation `--profile` only supplies profile variables referenced by the root target's Makefile dependency/command graph; a persistent active profile is also applied when Makefiles are regenerated. For compiler or linker settings embedded in module Makefiles, select the profile persistently before regeneration.
+
+The effective values are layered in this order:
+
+1. Project variables from `[variables]`.
+2. Variables from the active profile, replacing project values with the same normalized name.
+3. Variables supplied to `embuild run` with `-D NAME=value`, replacing both earlier values for that invocation.
+4. Application selection from `--app`, where used, sets `APP` to that application's path. Do not combine `--app` with `-D APP=...`.
+
+For example, if `[profiles.board-a]` defines `APP=apps/board-a`, selecting that profile and running `embuild run build -p` makes the root `build` target build that application. `-p` with no value tells `run` to keep the profile currently selected in `embuild.toml`; `-p board-a` selects a profile only for that invocation. See the [CLI guide](CLI.md#profiles-and-application-selection) for the full set of `run` options and examples.
+
+The layers look like this in practice:
+
+```toml
+[variables]
+CC = "arm-none-eabi-gcc"
+CFLAGS = [ "-mcpu=cortex-m3", "-mthumb", "-O0" ]
+
+[profiles.board-a]
+variables = "APP=apps/board-a"
+
+[applications.board-a]
+path = "apps/board-a"
+cc = "${CC}"
+cflags = "${CFLAGS}"
+```
+
+After `./embuild profile --select board-a`, `./embuild run build -p` starts the root Makefile with the selected `APP` value (equivalent to `make APP=apps/board-a build` when no other target variables are needed). The generated root target invokes the application Makefile. Because the profile is active while `run` regenerates Makefiles, the app Makefile resolves `CC` and `CFLAGS` from the project/profile configuration. A one-off `./embuild run --module board-a build -p` passes project variables and active profile variables directly to that module's Make process.
 
 ## 3. Build profiles
 
@@ -92,10 +155,23 @@ Select the default profile in the project file with `profile = "lab3"`, or choos
 
 A selected profile overrides project-wide variables with the same normalized name. Explicit `-D` values supplied to `embuild run` take precedence for that execution.
 
+To persist a selected profile and use it for subsequent builds, select it in the CLI, then use `-p` with no value to keep the current selection:
+
+```sh
+./embuild profile --select lab3-debug
+./embuild run build -p
+```
+
+To select a profile for just one build without changing the saved `profile` key:
+
+```sh
+./embuild run build --profile lab3
+```
+
 Embuild creates two default profiles for each application when they do not already exist:
 
-- `<application>` sets `APP` to that application's module path.
-- `<application>-debug` sets `APP` to the same path.
+- `<application>` sets `APP` to that application's module path and `APP_NAME` to the application name.
+- `<application>-debug` sets the same `APP` and `APP_NAME` values. It is a profile name only; configure any debug-specific compiler or deployment settings yourself.
 
 Existing profiles with those names are preserved, so you can define your own versions.
 
@@ -156,7 +232,7 @@ For applications, `OUTPUT` changes the output executable's filename; by default,
 POST_BUILD = "$(OBJCOPY) -O binary $(TARGET) $(BUILD_DIR)/firmware.bin"
 ```
 
-Module variables are inherited alongside project and active-profile variables. Avoid defining a module variable with a name already defined at project level; Embuild reports conflicting definitions.
+Module variables are layered after project and active-profile variables in that module's expansion scope, so a module variable with the same name takes precedence there. Avoid reusing shared variable names unless that override is intentional. Embuild rejects module variables that conflict with its reserved module built-ins.
 
 ### Module build behavior
 
@@ -167,6 +243,8 @@ For a static library, `all` invokes `build`, `build` compiles the module's C sou
 The generated compiler include flags contain the module's own include directory and the include directories of its direct dependencies. Do not edit generated module Makefiles manually; change `embuild.toml` and regenerate them.
 
 ## 5. Custom Make targets
+
+<a id="custom-make-targets"></a>
 
 ### Project-root targets
 
@@ -235,7 +313,7 @@ executable = false
 
 | Key | Description |
 | --- | --- |
-| `path` | Required path, normally relative to the project root. Embuild expands variable references. Keep generated-file paths inside the project root. The current implementation explicitly checks root containment for reference-only entries (`content` omitted), but does not apply that same check to entries that generate content. |
+| `path` | Required path, normally relative to the project root. Embuild expands variable references. Keep project-managed file paths inside the project root. |
 | `name` | Optional project variable name whose value is the resolved file path. It must be a valid variable identifier and must not conflict with another project variable. |
 | `content` | Optional file contents. When present, the file is written during regeneration and `${...}` references are expanded first. When absent, the file is only verified. |
 | `executable` | Optional boolean, default `false`. When `true`, Embuild marks the file executable after writing or verifying it. |

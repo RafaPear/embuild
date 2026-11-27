@@ -19,7 +19,7 @@ class Optimize : FCliktCommand() {
 
     Analyze module dependencies and remove unnecessary dependencies. Updates the project configuration and regenerates the Makefiles accordingly.
 
-    This operation modifies project configuration and generated files, but does not delete module directories or source files.
+    This operation modifies project configuration and generated files. It also deletes the directories and contents of static-library modules that are not referenced as dependencies by another module.
 
     > **Examples:**
     
@@ -29,8 +29,8 @@ class Optimize : FCliktCommand() {
 
     override fun run() {
         alert(
-            "This command will modify your project configuration. No folders or files will be deleted, but the Makefiles and project configuration may be updated. " +
-                    "It is recommended to back up your project before proceeding.",
+            "This command will modify your project configuration and Makefiles. It will delete the directories and contents of static-library modules that are not referenced as dependencies by another module. " +
+                    "Check the dependency configuration and back up any files you need before proceeding.",
         )
 
         if (!assumeYes && !terminal.confirm("Do you want to continue?")) cancel()
