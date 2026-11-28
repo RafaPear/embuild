@@ -44,7 +44,7 @@ Or use the repository helper, which builds the distribution before starting Embu
 ./embuild --help
 ```
 
-On Windows, use `gradlew.bat installDist` and run `build\install\embuild\bin\embuild.bat`.
+On Windows, use `gradlew.bat installDist` and run `build\install\embuild\bin\embuild.bat`. After `embuild regen --regen-wrapper` in a project, use the generated local launcher with `embuild.bat <command>`.
 
 ## Quick start
 

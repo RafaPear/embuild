@@ -36,6 +36,8 @@ $env:Path = "$((Get-Location).Path)\build\install\embuild\bin;$env:Path"
 embuild.bat --help
 ```
 
+After running `embuild regen --regen-wrapper` in an Embuild project, Windows users can run the generated project-local launcher with `.\embuild.bat <command>`. It delegates to the bundled `wrapper\bin\embuild.bat` distribution.
+
 Use help to see the options available in the installed version:
 
 ```sh

@@ -100,7 +100,6 @@ class Regen : FCliktCommand() {
         val root = embuild.root.toFile().canonicalFile
         val source = runningInstallDir().canonicalFile
         val destination = File(root, "wrapper")
-        val wrapper = File(root, "embuild")
 
         // Se já estamos a correr a cópia local, não a apagues a ela própria.
         if (source != destination.canonicalFile) {
@@ -108,26 +107,8 @@ class Regen : FCliktCommand() {
             source.copyRecursively(destination, overwrite = true)
         }
 
-        // A cópia pode perder as permissões, por isso volta a marcar o launcher.
-        val launcher = File(destination, "bin/embuild")
-        check(launcher.setExecutable(true, false)) {
-            "Could not make ${launcher.absolutePath} executable."
-        }
-
-        wrapper.writeText(
-            listOf(
-                "#!/usr/bin/env bash",
-                "set -e",
-                "",
-                $$"SCRIPT_DIR=\"$(cd -- \"$(dirname -- \"${BASH_SOURCE[0]}\")\" && pwd)\"",
-                $$"exec \"$SCRIPT_DIR/wrapper/bin/embuild\" \"$@\"",
-                "",
-            ).joinToString("\n")
-        )
+        LocalLaunchers.write(root)
         ok("Local Embuild wrapper regenerated.")
-        check(wrapper.setExecutable(true, false)) {
-            "Could not make ${wrapper.absolutePath} executable."
-        }
     }
 
     /** Pasta da instalação em execução (a que contém `bin/` e `lib/`). */
